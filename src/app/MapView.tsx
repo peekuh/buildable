@@ -38,7 +38,9 @@ const STYLE_TIMEOUT_MS = 20_000;
 const VEIL_SOURCE_ID = 'basemap-veil';
 const VEIL_LAYER_ID = 'basemap-veil';
 
-type Basemap = 'street' | 'satellite';
+/** Default: the street map flat, without 3D buildings. Street: with them. Satellite: imagery. */
+type Basemap = 'default' | 'street' | 'satellite';
+const BUILDINGS_3D_LAYER_ID = 'building-3d';
 type MapStatus = 'loading' | 'ready' | 'error';
 
 interface MapViewProps {
@@ -48,8 +50,12 @@ interface MapViewProps {
 }
 
 function applyBasemap(map: MapLibreMap, basemap: Basemap) {
-  if (!map.getLayer(SATELLITE_LAYER_ID)) return;
-  map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', basemap === 'satellite' ? 'visible' : 'none');
+  if (map.getLayer(SATELLITE_LAYER_ID)) {
+    map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', basemap === 'satellite' ? 'visible' : 'none');
+  }
+  if (map.getLayer(BUILDINGS_3D_LAYER_ID)) {
+    map.setLayoutProperty(BUILDINGS_3D_LAYER_ID, 'visibility', basemap === 'street' ? 'visible' : 'none');
+  }
 }
 
 function applyMapOpacity(map: MapLibreMap, percent: number) {
@@ -62,10 +68,10 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
   const mapRef = useRef<MapLibreMap | null>(null);
   const editorRef = useRef<PlotEditor | null>(null);
   const editorStateRef = useRef<EditorState | null>(null);
-  const basemapRef = useRef<Basemap>('street');
+  const basemapRef = useRef<Basemap>('default');
   const mapOpacityRef = useRef(100);
   const callbacksRef = useRef({ onMapReady, onEditorReady, onEditorState });
-  const [basemap, setBasemap] = useState<Basemap>('street');
+  const [basemap, setBasemap] = useState<Basemap>('default');
   const [mapOpacity, setMapOpacity] = useState(100);
   const [status, setStatus] = useState<MapStatus>('loading');
 
@@ -251,10 +257,17 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
         <div className="segmented" role="group" aria-label="Basemap">
           <button
             type="button"
+            aria-pressed={basemap === 'default'}
+            onClick={() => changeBasemap('default')}
+          >
+            Default
+          </button>
+          <button
+            type="button"
             aria-pressed={basemap === 'street'}
             onClick={() => changeBasemap('street')}
           >
-            Street
+            Street 3D
           </button>
           <button
             type="button"
