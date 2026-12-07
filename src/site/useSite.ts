@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Map as MapLibreMap } from 'maplibre-gl';
+import type { EditorState, Plot, PlotEditor } from '../editor';
+import { type SiteAnalysis, analyzeSite } from './analyze';
+import { type SiteLayers, createSiteLayers } from './layers';
+
+const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
+
+/**
+ * Keeps a site analysis for the current plot: re-reads the surroundings when the plot settles or
+ * new map tiles arrive, draws the result, removes demolished buildings from the basemap, and
+ * offers road-facing edges to the editor as fronts.
+ */
+export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState) {
+  const [site, setSite] = useState<SiteAnalysis | null>(null);
+  const [kept, setKept] = useState<ReadonlySet<number>>(new Set());
+  const layersRef = useRef<SiteLayers | null>(null);
+  const plotRef = useRef<Plot | null>(null);
+
+  const plot = state.mode === 'editing' && state.plot?.closed && state.issues.length === 0 ? state.plot : null;
+  plotRef.current = plot;
+
+  const run = useCallback(() => {
+    const current = plotRef.current;
+    if (!map || !editor || !current) return;
+    const next = analyzeSite(map, current);
+    setSite(next);
+    if (next.suggestedKinds) editor.suggestEdgeKinds(next.suggestedKinds);
+  }, [map, editor]);
+
+  // The editor's layers must exist first, so the site layers can go beneath them.
+  useEffect(() => {
+    if (!map || !editor) return;
+    const layers = createSiteLayers(map);
+    layersRef.current = layers;
+    return () => {
+      layers.destroy();
+      layersRef.current = null;
+    };
+  }, [map, editor]);
+
+  useEffect(() => {
+    if (!plot) {
+      setSite(null);
+      return;
+    }
+    const timer = window.setTimeout(run, SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [plot, run]);
+
+  // Tiles load as the camera moves; the analysis only sees loaded tiles, so read again when idle.
+  useEffect(() => {
+    if (!map) return;
+    map.on('idle', run);
+    return () => {
+      map.off('idle', run);
+    };
+  }, [map, run]);
+
+  useEffect(() => {
+    layersRef.current?.update(site, kept);
+  }, [site, kept]);
+
+  const toggleKeep = useCallback((id: number) => {
+    setKept((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  return { site, kept, toggleKeep };
+}
