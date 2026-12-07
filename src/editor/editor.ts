@@ -38,6 +38,7 @@ const EDGE_HIT_PX = 7;
 const STRAIGHTEN_PX = 4; // curving an edge less than this snaps it straight
 const KIND_LABEL_PX = 16; // edge kind labels sit this far outside their edge
 const KIND_HIT_PX = 14;
+const PATH_STEP_PX = 3; // shape drags are checked for overlaps at least this often along the mouse path
 const DOT_MIN_PX = 14; // a setback dot stays this far inside its edge so the edge's handles never hide it
 
 const BLUE = '#2563eb';
@@ -114,6 +115,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   let closing = false;
   let hover: Hit | null = null;
   let drag: Drag | null = null;
+  /** During a shape drag of a valid plot: the last mouse position that kept it valid. */
+  let dragGood: LngLat | null = null;
   /** The edge whose popup is open, with the corner count it belongs to (any other plot closes it). */
   let selected: { index: number; corners: number } | null = null;
   const past: (Plot | null)[] = [];
@@ -618,12 +621,10 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     return { ...before, vertices, curves };
   }
 
-  function applyDrag(point: Vec, lngLat: LngLat) {
-    const d = drag;
-    if (!d || !plot) return;
-    let next: Plot;
+  /** The plot the current drag gives when the mouse is at `lngLat` (screen `point`). */
+  function planDrag(d: Drag, point: Vec, lngLat: LngLat): Plot {
     if (d.kind === 'curve') {
-      next = clonePlot(d.before);
+      const next = clonePlot(d.before);
       const { frame, pts, controls } = localPlot(next);
       const n = pts.length;
       const tol = STRAIGHTEN_PX * metresPerPx(frame, point);
@@ -631,37 +632,75 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       const s = toLocal(frame, d.start);
       const c = pullEdge(pts[d.index], pts[(d.index + 1) % n], controls[d.index] ?? null, d.t, [q[0] - s[0], q[1] - s[1]], tol);
       next.curves[d.index] = c && [toLngLat(frame, c[0]), toLngLat(frame, c[1])];
-    } else if (d.kind === 'vertex') {
+      return next;
+    }
+    if (d.kind === 'vertex') {
       const vertices = d.before.vertices.slice();
       vertices[d.index] = lngLat;
-      next = reshape(d.before, vertices);
-    } else if (d.kind === 'setback') {
+      return reshape(d.before, vertices);
+    }
+    if (d.kind === 'setback') {
       // Dragging an edge's dot sets that edge's own setback; other edges of its kind stay put.
       const q = toLocal(d.frame, lngLat);
       const moved = (q[0] - d.start[0]) * d.inward[0] + (q[1] - d.start[1]) * d.inward[1];
-      next = clonePlot(d.before);
+      const next = clonePlot(d.before);
       next.edgeSetbacks[d.index] = Math.max(0, Math.round((edgeSetback(d.before, d.index) + moved) * 10) / 10);
-    } else if (d.kind === 'move-edge') {
+      return next;
+    }
+    if (d.kind === 'move-edge') {
       const q = toLocal(d.frame, lngLat);
       const offset = (q[0] - d.start[0]) * d.normal[0] + (q[1] - d.start[1]) * d.normal[1];
-      next = reshape(d.before, moveEdge(d.pts, d.index, offset).map((v) => toLngLat(d.frame, v)));
-    } else {
-      const q = toLocal(d.frame, lngLat);
-      const delta: Vec = [q[0] - d.start[0], q[1] - d.start[1]];
-      next = reshape(
-        d.before,
-        d.before.vertices.map((v) => {
-          const l = toLocal(d.frame, v);
-          return toLngLat(d.frame, [l[0] + delta[0], l[1] + delta[1]]);
-        }),
-      );
+      return reshape(d.before, moveEdge(d.pts, d.index, offset).map((v) => toLngLat(d.frame, v)));
     }
-    plot = next;
+    const q = toLocal(d.frame, lngLat);
+    const delta: Vec = [q[0] - d.start[0], q[1] - d.start[1]];
+    return reshape(
+      d.before,
+      d.before.vertices.map((v) => {
+        const l = toLocal(d.frame, v);
+        return toLngLat(d.frame, [l[0] + delta[0], l[1] + delta[1]]);
+      }),
+    );
+  }
+
+  function applyDrag(point: Vec, lngLat: LngLat) {
+    const d = drag;
+    if (!d || !plot) return;
+    if (!dragGood) {
+      plot = planDrag(d, point, lngLat);
+      update();
+      return;
+    }
+    // As in TestFit, a shape edit that would make the outline cross or touch itself stops at the
+    // last position before that. Walk the mouse path from the last good position in small steps so
+    // a fast move cannot jump over an overlap, then pin down the boundary by bisection.
+    const from = dragGood;
+    const at = (s: number): LngLat => [from[0] + (lngLat[0] - from[0]) * s, from[1] + (lngLat[1] - from[1]) * s];
+    const steps = Math.max(1, Math.ceil(dist(px(from), point) / PATH_STEP_PX));
+    let good = 0;
+    let bad = -1;
+    for (let k = 1; k <= steps; k++) {
+      if (isValid(planDrag(d, point, at(k / steps)))) good = k / steps;
+      else {
+        bad = k / steps;
+        break;
+      }
+    }
+    if (bad > 0) {
+      for (let k = 0; k < 12; k++) {
+        const mid = (good + bad) / 2;
+        if (isValid(planDrag(d, point, at(mid)))) good = mid;
+        else bad = mid;
+      }
+    }
+    if (good === 0) return;
+    dragGood = at(good);
+    plot = planDrag(d, point, dragGood);
     update();
   }
 
   function deleteVertex(index: number) {
-    if (!plot || plot.vertices.length <= 3) return;
+    if (!plot || !canDeleteVertex(plot, index)) return;
     const before = clonePlot(plot);
     const next = clonePlot(plot);
     const n = next.vertices.length;
@@ -675,6 +714,21 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     commit(next, before);
     hover = null;
     update();
+  }
+
+  /** Deleting a corner merges its two edges into one straight edge; refused if that would overlap. */
+  function canDeleteVertex(p: Plot, index: number): boolean {
+    if (p.vertices.length <= 3) return false;
+    const vertices = p.vertices.filter((_, i) => i !== index);
+    const n = p.vertices.length;
+    const prev = (index + n - 1) % n;
+    const curves = p.curves.map((c, i) => (i === prev ? null : c)).filter((_, i) => i !== index);
+    return !isValid(p) || isValid({ ...p, vertices, curves });
+  }
+
+  function canStraighten(p: Plot, index: number): boolean {
+    if (!p.curves[index]) return false;
+    return !isValid(p) || isValid({ ...p, curves: p.curves.map((c, i) => (i === index ? null : c)) });
   }
 
   // ------------------------------------------------------------------ events
@@ -744,6 +798,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         drag = { kind: 'move-edge', index: hit.index, before, frame, pts, start, normal: [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] };
       }
     }
+    // Shape drags of a valid plot keep it valid; remember the last mouse position that did.
+    dragGood = (drag?.kind === 'vertex' || drag?.kind === 'curve' || drag?.kind === 'move-edge') && isValid(drag.before) ? lngLatOf(e) : null;
     window.addEventListener('mouseup', onUp, { once: true });
     setCursor();
   };
@@ -798,10 +854,10 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     e.preventDefault();
     const p = plot;
     if (hit.kind === 'vertex') {
-      menu.open(e.point, [{ label: 'Delete corner', disabled: p.vertices.length <= 3, run: () => deleteVertex(hit.index) }]);
+      menu.open(e.point, [{ label: 'Delete corner', disabled: !canDeleteVertex(p, hit.index), run: () => deleteVertex(hit.index) }]);
     } else if (hit.kind === 'edge' || hit.kind === 'move-edge' || hit.kind === 'edge-kind' || hit.kind === 'setback') {
       menu.open(e.point, [
-        { label: 'Straighten edge', disabled: !p.curves[hit.index], run: () => editor.straightenEdge(hit.index) },
+        { label: 'Straighten edge', disabled: !canStraighten(p, hit.index), run: () => editor.straightenEdge(hit.index) },
         { label: 'Edge setback…', run: () => select(hit.index) },
       ]);
     }
@@ -950,7 +1006,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       update();
     },
     straightenEdge(index) {
-      if (drawing || !plot || !plot.curves[index]) return;
+      if (drawing || !plot || !canStraighten(plot, index)) return;
       const next = clonePlot(plot);
       next.curves[index] = null;
       commit(next, plot);
@@ -998,6 +1054,8 @@ function pointInRing(p: Vec, ring: Vec[]): boolean {
 }
 
 const formatMetres = (m: number) => `${Number(m.toFixed(1))} m`;
+
+const isValid = (p: Plot) => plotIssues(p).length === 0;
 
 /** The text anchor that places a label on the `dir` side of its point (screen direction). */
 function textAnchorToward([x, y]: Vec): string {
