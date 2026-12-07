@@ -34,6 +34,9 @@ const ESRI_ATTRIBUTION =
   'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
 const INITIAL_CENTER: [number, number] = [100.5603, 13.7375];
 const STYLE_TIMEOUT_MS = 20_000;
+// A white sheet over the basemap (below the editor's layers): fading the map means making it opaquer.
+const VEIL_SOURCE_ID = 'basemap-veil';
+const VEIL_LAYER_ID = 'basemap-veil';
 
 type Basemap = 'street' | 'satellite';
 type MapStatus = 'loading' | 'ready' | 'error';
@@ -49,14 +52,21 @@ function applyBasemap(map: MapLibreMap, basemap: Basemap) {
   map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', basemap === 'satellite' ? 'visible' : 'none');
 }
 
+function applyMapOpacity(map: MapLibreMap, percent: number) {
+  if (!map.getLayer(VEIL_LAYER_ID)) return;
+  map.setPaintProperty(VEIL_LAYER_ID, 'fill-opacity', 1 - percent / 100);
+}
+
 export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const editorRef = useRef<PlotEditor | null>(null);
   const editorStateRef = useRef<EditorState | null>(null);
   const basemapRef = useRef<Basemap>('street');
+  const mapOpacityRef = useRef(100);
   const callbacksRef = useRef({ onMapReady, onEditorReady, onEditorState });
   const [basemap, setBasemap] = useState<Basemap>('street');
+  const [mapOpacity, setMapOpacity] = useState(100);
   const [status, setStatus] = useState<MapStatus>('loading');
 
   useEffect(() => {
@@ -132,6 +142,18 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
         );
       }
       applyBasemap(map, basemapRef.current);
+      if (!map.getSource(VEIL_SOURCE_ID)) {
+        map.addSource(VEIL_SOURCE_ID, {
+          type: 'geojson',
+          data: {
+            type: 'Polygon',
+            coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]],
+          },
+        });
+        // Added last, so it covers every basemap layer; the editor adds its layers above it.
+        map.addLayer({ id: VEIL_LAYER_ID, type: 'fill', source: VEIL_SOURCE_ID, paint: { 'fill-color': '#ffffff', 'fill-opacity': 0 } });
+      }
+      applyMapOpacity(map, mapOpacityRef.current);
 
       const editor = createPlotEditor(map);
       editorRef.current = editor;
@@ -195,6 +217,20 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
     }
   };
 
+  const changeMapOpacity = (percent: number) => {
+    setMapOpacity(percent);
+    mapOpacityRef.current = percent;
+    if (mapRef.current) applyMapOpacity(mapRef.current, percent);
+  };
+
+  /** Frame the plot without changing the tilt or rotation the user chose. */
+  const zoomToPlot = () => {
+    const map = mapRef.current;
+    const bounds = plotBounds();
+    if (!map || !bounds) return;
+    map.fitBounds(bounds, { padding: 80, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700 });
+  };
+
   const showGlobeView = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -230,6 +266,9 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
         </div>
 
         <div className="map-actions" role="group" aria-label="Camera">
+          <button type="button" onClick={zoomToPlot}>
+            Fit plot
+          </button>
           <button type="button" onClick={showTopView}>
             Top view
           </button>
@@ -237,6 +276,20 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
             Globe view
           </button>
         </div>
+
+        <label className="map-opacity">
+          <span>Map</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={mapOpacity}
+            onChange={(e) => changeMapOpacity(Number(e.target.value))}
+            aria-label="Basemap opacity"
+          />
+          <span className="map-opacity-value">{mapOpacity}%</span>
+        </label>
       </div>
 
       {status !== 'ready' && (
