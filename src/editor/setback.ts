@@ -1,4 +1,16 @@
-import { EndType, FillRule, JoinType, differenceD, inflatePathsD, unionD, type PathD } from 'clipper2-ts';
+import {
+  ClipType,
+  EndType,
+  FillRule,
+  JoinType,
+  PolyTreeD,
+  booleanOpDWithPolyTree,
+  differenceD,
+  inflatePathsD,
+  unionD,
+  type PathD,
+  type PolyPathD,
+} from 'clipper2-ts';
 import type { EdgeKind, Setbacks } from './contract';
 import { type Controls, type Vec, densifyEdge, edgePoint, outline } from './geometry';
 
@@ -14,13 +26,22 @@ export function ringArea(ring: Vec[]): number {
   return s / 2;
 }
 
+export interface SetbackShape {
+  /**
+   * Where a building may stand: the points of the plot at least `distances[i]` metres from edge
+   * i, for every edge. Outer rings only (it can split into pieces, and has no holes because every
+   * strip removed touches the boundary); empty when nothing is left.
+   */
+  buildable: Vec[][];
+  /** The rest of the plot, as polygons (outer ring, then holes) safe to fill. */
+  band: Vec[][][];
+}
+
 /**
- * Where a building may stand: the points of the plot at least `distances[i]` metres from edge i,
- * for every edge. Corners where the plot turns inward come out rounded, since distance from a
- * corner point is a circle. Returns its outer rings (the area can split into several pieces, and
- * it has no holes because every strip removed touches the boundary); empty when nothing is left.
+ * Splits the plot by its setbacks. Corners where the plot turns inward come out rounded, since
+ * distance from a corner point is a circle.
  */
-export function buildableRings(pts: Vec[], controls: (Controls | null)[], distances: number[]): Vec[][] {
+export function setbackShape(pts: Vec[], controls: (Controls | null)[], distances: number[]): SetbackShape {
   const n = pts.length;
   const plot = toPath(outline(pts, controls, true));
   const byDistance = new Map<number, PathD[]>();
@@ -31,16 +52,34 @@ export function buildableRings(pts: Vec[], controls: (Controls | null)[], distan
     const line = toPath([...densifyEdge(pts[i], b, controls[i] ?? null), b]);
     byDistance.set(d, [...(byDistance.get(d) ?? []), line]);
   }
-  if (!byDistance.size) return [plot.map((p) => [p.x, p.y])];
+  if (!byDistance.size) return { buildable: [plot.map((p) => [p.x, p.y])], band: [] };
   const strips: PathD[] = [];
   for (const [d, lines] of byDistance) {
     strips.push(...inflatePathsD(lines, d, JoinType.Round, EndType.Round, 2, PRECISION, ARC_TOLERANCE));
   }
   const removed = unionD(strips, FillRule.NonZero, PRECISION);
-  return differenceD([plot], removed, FillRule.NonZero, PRECISION)
-    .map((path) => path.map((p): Vec => [p.x, p.y]))
+  const buildable = differenceD([plot], removed, FillRule.NonZero, PRECISION)
+    .map(toVecs)
     .filter((ring) => ring.length >= 3);
+  // The band is usually a ring with the buildable area as its hole; a polygon tree keeps each
+  // hole with its outer ring, which a flat list of paths does not.
+  const tree = new PolyTreeD();
+  booleanOpDWithPolyTree(ClipType.Intersection, [plot], removed, tree, FillRule.NonZero, PRECISION);
+  const band: Vec[][][] = [];
+  const collect = (outer: PolyPathD) => {
+    const polygon = [toVecs(outer.poly ?? [])];
+    for (let i = 0; i < outer.count; i++) {
+      const hole = outer.child(i);
+      polygon.push(toVecs(hole.poly ?? []));
+      for (let j = 0; j < hole.count; j++) collect(hole.child(j));
+    }
+    band.push(polygon);
+  };
+  for (let i = 0; i < tree.count; i++) collect(tree.child(i));
+  return { buildable, band };
 }
+
+const toVecs = (path: PathD): Vec[] => path.map((p): Vec => [p.x, p.y]);
 
 /**
  * First guess at which edges face the road: the longest edge is the front; of the edges facing

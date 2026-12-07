@@ -25,7 +25,7 @@ import {
   toLngLat,
   toLocal,
 } from './geometry';
-import { DEFAULT_SETBACKS, buildableRings, defaultEdgeKinds, ringArea } from './setback';
+import { DEFAULT_SETBACKS, defaultEdgeKinds, ringArea, setbackShape } from './setback';
 
 // Screen-space tolerances, in CSS pixels.
 const CLOSE_PX = 12; // click this near the first corner to close
@@ -37,6 +37,7 @@ const EDGE_HIT_PX = 7;
 const STRAIGHTEN_PX = 4; // curving an edge less than this snaps it straight
 const KIND_LABEL_PX = 16; // edge kind labels sit this far outside their edge
 const KIND_HIT_PX = 14;
+const DOT_MIN_PX = 14; // a setback dot stays this far inside its edge so the edge's handles never hide it
 
 const BLUE = '#2563eb';
 const RED = '#dc2626';
@@ -69,7 +70,8 @@ interface EdgeSide {
 interface Buildable {
   plot: Plot;
   frame: Frame;
-  rings: Vec[][];
+  buildable: Vec[][];
+  band: Vec[][][];
   areaM2: number;
 }
 
@@ -285,8 +287,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     if (!plot || drawing || issues.length) buildable = null;
     else if (buildable?.plot !== plot) {
       const { frame, pts, controls } = localPlot(plot);
-      const rings = buildableRings(pts, controls, plot.edgeKinds.map((k) => plot!.setbacks[k]));
-      buildable = { plot, frame, rings, areaM2: Math.abs(rings.reduce((s, r) => s + ringArea(r), 0)) };
+      const shape = setbackShape(pts, controls, plot.edgeKinds.map((k) => plot!.setbacks[k]));
+      buildable = { plot, frame, ...shape, areaM2: Math.abs(shape.buildable.reduce((s, r) => s + ringArea(r), 0)) };
     }
     const metrics = shown && shown.vertices.length ? measure(shown) : null;
     return {
@@ -306,13 +308,17 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     return edgeSides(pts, controls).map(({ mid, inward }, i) => {
       const d = p.setbacks[p.edgeKinds[i]];
       const midLl = toLngLat(frame, mid);
-      const dotLl = toLngLat(frame, [mid[0] + inward[0] * d, mid[1] + inward[1] * d]);
       const sMid = px(midLl);
       const sIn = px(toLngLat(frame, [mid[0] + inward[0], mid[1] + inward[1]]));
-      const l = dist(sMid, sIn) || 1;
-      const label: Vec = [sMid[0] - ((sIn[0] - sMid[0]) / l) * KIND_LABEL_PX, sMid[1] - ((sIn[1] - sMid[1]) / l) * KIND_LABEL_PX];
+      const pxPerM = dist(sMid, sIn) || 1;
+      const dir: Vec = [(sIn[0] - sMid[0]) / pxPerM, (sIn[1] - sMid[1]) / pxPerM];
+      // The dot marks the setback line, except when that is too close to the edge to grab apart from it.
+      const along = Math.max(d * pxPerM, DOT_MIN_PX);
+      const dot: Vec = [sMid[0] + dir[0] * along, sMid[1] + dir[1] * along];
+      const label: Vec = [sMid[0] - dir[0] * KIND_LABEL_PX, sMid[1] - dir[1] * KIND_LABEL_PX];
+      const dotLl = map.unproject(dot as PointLike);
       const labelLl = map.unproject(label as PointLike);
-      return { frame, mid, inward, dot: px(dotLl), dotLl, label, labelLl: [labelLl.lng, labelLl.lat] as LngLat };
+      return { dot, dotLl: [dotLl.lng, dotLl.lat] as LngLat, label, labelLl: [labelLl.lng, labelLl.lat] as LngLat };
     });
   }
 
@@ -409,16 +415,16 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         });
       }
       if (buildable) {
-        const rings = buildable.rings.map((r) => {
-          const ll = r.map((v) => toLngLat(buildable!.frame, v));
-          return [...ll, ll[0]];
-        });
-        setback.features.push({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]], ...rings] },
-        });
-        for (const r of rings) setback.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: r } });
+        const ll = (r: Vec[]) => {
+          const out = r.map((v) => toLngLat(buildable!.frame, v));
+          return [...out, out[0]];
+        };
+        for (const polygon of buildable.band) {
+          setback.features.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: polygon.map(ll) } });
+        }
+        for (const r of buildable.buildable) {
+          setback.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ll(r) } });
+        }
         sideHandles(plot).forEach((h, i) => {
           const edgeKind = plot!.edgeKinds[i];
           handles.features.push({
