@@ -7,17 +7,15 @@ export type LngLat = [number, number];
  * A plot outline.
  *
  * Edge `i` runs from `vertices[i]` to `vertices[i + 1]`; when `closed`, the last edge runs back to
- * `vertices[0]`, so a closed plot has `bulges.length === vertices.length` and an open one
+ * `vertices[0]`, so a closed plot has `curves.length === vertices.length` and an open one
  * `vertices.length - 1`.
  *
- * `bulges[i]` is the curvature of edge `i`: `tan(θ / 4)` where θ is the arc's included angle,
- * positive when the arc runs counter-clockwise (it then bulges to the right of the edge's
- * direction of travel) and `0` for a straight edge. This is the DXF/cavalier-contours convention,
- * so arcs stay exact instead of being stored as many points.
+ * `curves[i]` is null for a straight edge, otherwise the two control points of edge `i` as a cubic
+ * Bézier. Pulling any point of an edge bends it mostly there, so curves can be asymmetric.
  */
 export interface Plot {
   vertices: LngLat[];
-  bulges: number[];
+  curves: ([LngLat, LngLat] | null)[];
   closed: boolean;
 }
 

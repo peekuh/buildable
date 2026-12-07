@@ -6,6 +6,7 @@ export type Vec = [number, number];
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1]];
 const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1]];
 const scale = (a: Vec, k: number): Vec => [a[0] * k, a[1] * k];
+const lerp = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1];
 const cross = (a: Vec, b: Vec) => a[0] * b[1] - a[1] * b[0];
 const len = (a: Vec) => Math.hypot(a[0], a[1]);
@@ -37,74 +38,126 @@ export const toLocal = (f: Frame, p: LngLat): Vec => [(p[0] - f.origin[0]) * f.k
 export const toLngLat = (f: Frame, v: Vec): LngLat => [f.origin[0] + v[0] / f.kx, f.origin[1] + v[1] / f.ky];
 
 // ---------------------------------------------------------------------------------------------
-// Edges. An edge is a chord p0→p1 plus a bulge (tan of a quarter of the signed sweep; positive is
-// counter-clockwise, i.e. bulging to the right of travel).
+// Edges. An edge runs p0→p1; with controls [c1, c2] it is the cubic Bézier p0–c1–c2–p1.
 
-/** Largest |bulge| the editor produces: a half circle. */
-export const MAX_BULGE = 1;
+export type Controls = [Vec, Vec];
 
-interface Arc {
-  center: Vec;
-  r: number;
-  a0: number;
-  sweep: number;
+/** Samples per curved edge for drawing, hit-testing, length and self-intersection checks. */
+const CURVE_STEPS = 32;
+
+export function edgePoint(p0: Vec, p1: Vec, c: Controls | null, t: number): Vec {
+  if (!c) return lerp(p0, p1, t);
+  const u = 1 - t;
+  const w0 = u * u * u;
+  const w1 = 3 * u * u * t;
+  const w2 = 3 * u * t * t;
+  const w3 = t * t * t;
+  return [
+    w0 * p0[0] + w1 * c[0][0] + w2 * c[1][0] + w3 * p1[0],
+    w0 * p0[1] + w1 * c[0][1] + w2 * c[1][1] + w3 * p1[1],
+  ];
 }
 
-function arcOf(p0: Vec, p1: Vec, bulge: number): Arc | null {
-  const c = dist(p0, p1);
-  if (bulge === 0 || c < 1e-9) return null;
-  const sweep = 4 * Math.atan(bulge);
-  const half = Math.abs(sweep) / 2;
-  const r = c / (2 * Math.sin(half));
-  const u = scale(sub(p1, p0), 1 / c);
-  const left: Vec = [-u[1], u[0]];
-  const center = add(scale(add(p0, p1), 0.5), scale(left, Math.sign(bulge) * r * Math.cos(half)));
-  return { center, r, a0: Math.atan2(p0[1] - center[1], p0[0] - center[0]), sweep };
-}
-
-const arcPoint = (a: Arc, t: number): Vec => {
-  const ang = a.a0 + a.sweep * t;
-  return [a.center[0] + a.r * Math.cos(ang), a.center[1] + a.r * Math.sin(ang)];
-};
-
-/** Point at parameter t ∈ [0, 1] along the edge (by angle for arcs). */
-export function edgePoint(p0: Vec, p1: Vec, bulge: number, t: number): Vec {
-  const arc = arcOf(p0, p1, bulge);
-  return arc ? arcPoint(arc, t) : add(p0, scale(sub(p1, p0), t));
-}
-
-export function edgeLength(p0: Vec, p1: Vec, bulge: number): number {
-  const arc = arcOf(p0, p1, bulge);
-  return arc ? arc.r * Math.abs(arc.sweep) : dist(p0, p1);
+function edgeTangent(p0: Vec, p1: Vec, c: Controls, t: number): Vec {
+  const u = 1 - t;
+  const a = scale(sub(c[0], p0), 3 * u * u);
+  const b = scale(sub(c[1], c[0]), 6 * u * t);
+  const d = scale(sub(p1, c[1]), 3 * t * t);
+  return [a[0] + b[0] + d[0], a[1] + b[1] + d[1]];
 }
 
 /** Points along the edge from p0 up to, but excluding, p1. */
-export function densifyEdge(p0: Vec, p1: Vec, bulge: number, maxStepDeg = 3): Vec[] {
-  const arc = arcOf(p0, p1, bulge);
-  if (!arc) return [p0];
-  const n = Math.max(2, Math.ceil(Math.abs(arc.sweep) / (maxStepDeg * DEG)));
+export function densifyEdge(p0: Vec, p1: Vec, c: Controls | null): Vec[] {
+  if (!c) return [p0];
   const out: Vec[] = [];
-  for (let i = 0; i < n; i++) out.push(arcPoint(arc, i / n));
+  for (let i = 0; i < CURVE_STEPS; i++) out.push(edgePoint(p0, p1, c, i / CURVE_STEPS));
   return out;
 }
 
+export function edgeLength(p0: Vec, p1: Vec, c: Controls | null): number {
+  if (!c) return dist(p0, p1);
+  // Fine polyline; converges far below a centimetre for plot-sized curves.
+  let total = 0;
+  let prev = p0;
+  for (let i = 1; i <= 128; i++) {
+    const p = edgePoint(p0, p1, c, i / 128);
+    total += dist(prev, p);
+    prev = p;
+  }
+  return total;
+}
+
+/** ½∮ x dy − y dx along the edge (its contribution to the enclosed signed area). */
+function edgeAreaTerm(p0: Vec, p1: Vec, c: Controls | null): number {
+  if (!c) return cross(p0, p1) / 2;
+  // The integrand is a degree-5 polynomial in t, so 3-point Gauss–Legendre is exact.
+  const nodes = [0.5 - Math.sqrt(15) / 10, 0.5, 0.5 + Math.sqrt(15) / 10];
+  const weights = [5 / 18, 8 / 18, 5 / 18];
+  let s = 0;
+  for (let k = 0; k < 3; k++) s += weights[k] * cross(edgePoint(p0, p1, c, nodes[k]), edgeTangent(p0, p1, c, nodes[k]));
+  return s / 2;
+}
+
+/** Parameter of the point on the edge nearest to q. */
+export function nearestParam(p0: Vec, p1: Vec, c: Controls | null, q: Vec): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i <= 64; i++) {
+    const d = dist(edgePoint(p0, p1, c, i / 64), q);
+    if (d < bestD) {
+      bestD = d;
+      best = i / 64;
+    }
+  }
+  // Refine around the coarse minimum.
+  let lo = Math.max(0, best - 1 / 64);
+  let hi = Math.min(1, best + 1 / 64);
+  for (let k = 0; k < 20; k++) {
+    const m1 = lo + (hi - lo) / 3;
+    const m2 = hi - (hi - lo) / 3;
+    if (dist(edgePoint(p0, p1, c, m1), q) < dist(edgePoint(p0, p1, c, m2), q)) hi = m2;
+    else lo = m1;
+  }
+  return (lo + hi) / 2;
+}
+
 /**
- * Bulge of the arc from p0 to p1 that passes through q, clamped to a half circle. Returns 0 when q
- * is within `straightTol` metres of the chord line, so a small wiggle snaps the edge straight.
+ * Pull the point at parameter t of the edge to q: the controls move in proportion to their
+ * influence at t, so the edge bends mostly near where it was grabbed (the drag a vector editor
+ * does on a curve). Returns null when the result stays within `straightTol` metres of the chord,
+ * so a small wiggle snaps the edge straight.
  */
-export function bulgeThrough(p0: Vec, p1: Vec, q: Vec, straightTol: number): number {
+export function pullEdge(p0: Vec, p1: Vec, c: Controls | null, t: number, q: Vec, straightTol: number): Controls | null {
+  const tt = Math.max(0.05, Math.min(0.95, t));
+  const base: Controls = c ?? [lerp(p0, p1, 1 / 3), lerp(p0, p1, 2 / 3)];
+  const delta = sub(q, edgePoint(p0, p1, base, tt));
+  const u = 1 - tt;
+  const b1 = 3 * u * u * tt;
+  const b2 = 3 * u * tt * tt;
+  const k = 1 / (b1 * b1 + b2 * b2);
+  const next: Controls = [add(base[0], scale(delta, b1 * k)), add(base[1], scale(delta, b2 * k))];
   const chord = sub(p1, p0);
-  const c = len(chord);
-  if (c < 1e-9) return 0;
-  const side = cross(chord, sub(q, p0)) / c;
-  if (Math.abs(side) <= straightTol) return 0;
-  const a = sub(p0, q);
-  const b = sub(p1, q);
-  const inscribed = Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (len(a) * len(b)))));
-  const sweep = 2 * (Math.PI - inscribed);
-  // q left of the chord means the arc bulges left: clockwise, negative bulge.
-  const bulge = -Math.sign(side) * Math.tan(sweep / 4);
-  return Math.max(-MAX_BULGE, Math.min(MAX_BULGE, bulge));
+  const l = len(chord);
+  if (l < 1e-9) return null;
+  // A cubic strays at most ¾ of its furthest control's distance from the chord.
+  const off = Math.max(...next.map((ctl) => Math.abs(cross(chord, sub(ctl, p0)) / l)));
+  return off * 0.75 <= straightTol ? null : next;
+}
+
+/**
+ * Carry a point along when its edge's ends move, keeping it in the same place relative to the
+ * chord (a similarity transform from the old chord to the new one).
+ */
+export function carryPoint(a: Vec, b: Vec, a2: Vec, b2: Vec, c: Vec): Vec {
+  const d = sub(b, a);
+  const d2 = sub(b2, a2);
+  const l2 = dot(d, d);
+  if (l2 < 1e-18) return add(c, sub(a2, a));
+  // Express c in the old chord's (along, across) basis, rebuild it in the new chord's.
+  const rel = sub(c, a);
+  const along = dot(rel, d) / l2;
+  const across = cross(d, rel) / l2;
+  return [a2[0] + along * d2[0] - across * d2[1], a2[1] + along * d2[1] + across * d2[0]];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -178,32 +231,30 @@ export function rejectClose(pts: Vec[], touchTol: number): Rejection | null {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Closed-plot measures and checks.
+// Plot measures and checks.
 
-export function edgeCount(plot: Plot) {
-  return plot.closed ? plot.vertices.length : Math.max(0, plot.vertices.length - 1);
-}
-
-/** Local coordinates of the plot's corners plus the frame they're in. */
+/** Local coordinates of the plot's corners and curve controls, plus the frame they're in. */
 export function localPlot(plot: Plot, frame = frameAt(plot.vertices[0])) {
-  return { frame, pts: plot.vertices.map((v) => toLocal(frame, v)) };
+  return {
+    frame,
+    pts: plot.vertices.map((v) => toLocal(frame, v)),
+    controls: plot.curves.map((c): Controls | null => (c ? [toLocal(frame, c[0]), toLocal(frame, c[1])] : null)),
+  };
 }
 
 export function measure(plot: Plot): PlotMetrics {
   if (plot.vertices.length === 0) return { areaM2: 0, perimeterM: 0, edgeLengthsM: [] };
-  const { pts } = localPlot(plot);
+  const { pts, controls } = localPlot(plot);
   const n = pts.length;
-  const edges = edgeCount(plot);
+  const edges = plot.closed ? n : n - 1;
   const edgeLengthsM: number[] = [];
   let signed = 0;
   for (let i = 0; i < edges; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % n];
-    const bulge = plot.bulges[i] ?? 0;
-    edgeLengthsM.push(edgeLength(a, b, bulge));
-    signed += cross(a, b) / 2;
-    const arc = arcOf(a, b, bulge);
-    if (arc) signed += ((arc.r * arc.r) / 2) * (arc.sweep - Math.sin(arc.sweep));
+    const c = controls[i] ?? null;
+    edgeLengthsM.push(edgeLength(a, b, c));
+    signed += edgeAreaTerm(a, b, c);
   }
   return {
     areaM2: plot.closed ? Math.abs(signed) : 0,
@@ -212,36 +263,33 @@ export function measure(plot: Plot): PlotMetrics {
   };
 }
 
-/** The outline as a dense ring (closed plots) or line (open), in local metres. */
-export function outline(pts: Vec[], bulges: number[], closed: boolean): Vec[] {
+/** The outline as a dense ring (closed) or line (open), in local metres. */
+export function outline(pts: Vec[], controls: (Controls | null)[], closed: boolean): Vec[] {
   const n = pts.length;
   const edges = closed ? n : n - 1;
   const out: Vec[] = [];
-  for (let i = 0; i < edges; i++) out.push(...densifyEdge(pts[i], pts[(i + 1) % n], bulges[i] ?? 0));
+  for (let i = 0; i < edges; i++) out.push(...densifyEdge(pts[i], pts[(i + 1) % n], controls[i] ?? null));
   if (!closed && n > 0) out.push(pts[n - 1]);
   return out;
 }
 
 export function plotIssues(plot: Plot): PlotIssue[] {
   if (!plot.closed) return [];
-  const { pts } = localPlot(plot);
-  const n = pts.length;
+  const { pts, controls } = localPlot(plot);
   const issues: PlotIssue[] = [];
   const metrics = measure(plot);
-  if (n < 3 || metrics.areaM2 < 1 || metrics.edgeLengthsM.some((l) => l < 0.05)) {
+  if (pts.length < 3 || metrics.areaM2 < 1 || metrics.edgeLengthsM.some((l) => l < 0.05)) {
     issues.push({ kind: 'degenerate', message: 'The plot has no usable area or an edge of zero length.' });
   }
   // Densify and test every pair of non-neighbouring segments.
-  const ring: Vec[] = [];
-  for (let i = 0; i < n; i++) ring.push(...densifyEdge(pts[i], pts[(i + 1) % n], plot.bulges[i] ?? 0));
+  const ring = outline(pts, controls, true);
   const m = ring.length;
-  const eps = 1e-6;
   let crossing = false;
   for (let i = 0; i < m && !crossing; i++) {
     if (foldsBack(ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m])) crossing = true;
     for (let j = i + 2; j < m && !crossing; j++) {
       if (i === 0 && j === m - 1) continue;
-      if (segDist(ring[i], ring[(i + 1) % m], ring[j], ring[(j + 1) % m]) <= eps) crossing = true;
+      if (segDist(ring[i], ring[(i + 1) % m], ring[j], ring[(j + 1) % m]) <= 1e-6) crossing = true;
     }
   }
   if (crossing) issues.push({ kind: 'self-intersection', message: 'The outline crosses or touches itself.' });
@@ -259,7 +307,7 @@ function lineIntersect(p: Vec, d: Vec, q: Vec, e: Vec): Vec | null {
 
 /**
  * Move edge `i` of a closed outline parallel to itself by `offset` metres along its left normal.
- * Each end slides along its neighbour's line so the neighbours keep their direction; when a
+ * Each end slides along its neighbour's chord so the neighbours keep their direction; when a
  * neighbour is nearly parallel to the moved edge, that end moves straight along the normal instead.
  */
 export function moveEdge(pts: Vec[], i: number, offset: number): Vec[] {
@@ -269,8 +317,7 @@ export function moveEdge(pts: Vec[], i: number, offset: number): Vec[] {
   const d = sub(b, a);
   const l = len(d);
   if (l < 1e-9) return pts;
-  const normal: Vec = [-d[1] / l, d[0] / l];
-  const shift = scale(normal, offset);
+  const shift = scale([-d[1] / l, d[0] / l], offset);
   const a2 = add(a, shift);
   const minSin = Math.sin(10 * DEG);
   const slide = (corner: Vec, neighbour: Vec, moved: Vec): Vec => {
@@ -285,34 +332,26 @@ export function moveEdge(pts: Vec[], i: number, offset: number): Vec[] {
   return out;
 }
 
-/** Split edge `i` at the point nearest `q`; returns new corners and bulges, or null if too close to an end. */
-export function splitEdge(pts: Vec[], bulges: number[], i: number, q: Vec, minGap: number) {
+/** Split edge `i` at the point nearest `q`, keeping its shape; null if too close to an end. */
+export function splitEdge(pts: Vec[], controls: (Controls | null)[], i: number, q: Vec, minGap: number) {
   const n = pts.length;
   const a = pts[i];
   const b = pts[(i + 1) % n];
-  const bulge = bulges[i] ?? 0;
-  const arc = arcOf(a, b, bulge);
-  let point: Vec;
-  let b1 = 0;
-  let b2 = 0;
-  if (arc) {
-    // Angle of q around the centre, measured along the sweep direction from the start.
-    const ang = Math.atan2(q[1] - arc.center[1], q[0] - arc.center[0]);
-    let rel = (ang - arc.a0) * Math.sign(arc.sweep);
-    rel = ((rel % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-    const t = Math.min(1, rel / Math.abs(arc.sweep));
-    point = arcPoint(arc, t);
-    b1 = Math.tan((arc.sweep * t) / 4);
-    b2 = Math.tan((arc.sweep * (1 - t)) / 4);
-  } else {
-    const ab = sub(b, a);
-    const t = Math.max(0, Math.min(1, dot(sub(q, a), ab) / dot(ab, ab)));
-    point = add(a, scale(ab, t));
-  }
+  const c = controls[i] ?? null;
+  const t = nearestParam(a, b, c, q);
+  const point = edgePoint(a, b, c, t);
   if (dist(point, a) < minGap || dist(point, b) < minGap) return null;
   const outPts = pts.slice();
   outPts.splice(i + 1, 0, point);
-  const outBulges = bulges.slice();
-  outBulges.splice(i, 1, b1, b2);
-  return { pts: outPts, bulges: outBulges };
+  const outControls = controls.slice();
+  if (c) {
+    // De Casteljau: both halves of a cubic Bézier are cubics with these controls.
+    const p01 = lerp(a, c[0], t);
+    const p12 = lerp(c[0], c[1], t);
+    const p23 = lerp(c[1], b, t);
+    const p012 = lerp(p01, p12, t);
+    const p123 = lerp(p12, p23, t);
+    outControls.splice(i, 1, [p01, p012], [p123, p23]);
+  } else outControls.splice(i, 1, null, null);
+  return { pts: outPts, controls: outControls };
 }

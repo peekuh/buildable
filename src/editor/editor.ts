@@ -5,7 +5,8 @@ import {
   type Frame,
   type Rejection,
   type Vec,
-  bulgeThrough,
+  carryPoint,
+  pullEdge,
   densifyEdge,
   dist,
   pointSegDist,
@@ -14,6 +15,7 @@ import {
   localPlot,
   measure,
   moveEdge,
+  nearestParam,
   outline,
   plotIssues,
   rejectClose,
@@ -44,7 +46,7 @@ type Hit =
 
 type Drag =
   | { kind: 'vertex'; index: number; before: Plot }
-  | { kind: 'curve'; index: number; before: Plot }
+  | { kind: 'curve'; index: number; before: Plot; t: number }
   | { kind: 'move-edge'; index: number; before: Plot; frame: Frame; pts: Vec[]; start: Vec; normal: Vec }
   | { kind: 'body'; before: Plot; frame: Frame; start: Vec };
 
@@ -55,7 +57,11 @@ interface Drawing {
 }
 
 const emptyFc = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
-const clonePlot = (p: Plot): Plot => ({ vertices: p.vertices.map((v) => [v[0], v[1]]), bulges: p.bulges.slice(), closed: p.closed });
+const clonePlot = (p: Plot): Plot => ({
+  vertices: p.vertices.map((v) => [v[0], v[1]]),
+  curves: p.curves.map((c) => (c ? [[c[0][0], c[0][1]], [c[1][0], c[1][1]]] : null)),
+  closed: p.closed,
+});
 
 export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor => {
   let plot: Plot | null = null;
@@ -167,7 +173,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   function computeState(): EditorState {
     const shown: Plot | null = drawing
-      ? { vertices: drawing.pts, bulges: drawing.pts.slice(1).map(() => 0), closed: false }
+      ? { vertices: drawing.pts, curves: drawing.pts.slice(1).map(() => null), closed: false }
       : plot;
     return {
       mode: drawing ? 'drawing' : plot ? 'editing' : 'idle',
@@ -238,8 +244,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         );
       }
     } else if (plot) {
-      const { frame, pts } = localPlot(plot);
-      const ring = outline(pts, plot.bulges, true).map((v) => toLngLat(frame, v));
+      const { frame, pts, controls } = localPlot(plot);
+      const ring = outline(pts, controls, true).map((v) => toLngLat(frame, v));
       shape.features.push({
         type: 'Feature',
         properties: { invalid },
@@ -249,15 +255,15 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       for (let i = 0; i < n; i++) {
         const a = pts[i];
         const b = pts[(i + 1) % n];
-        const bulge = plot.bulges[i] ?? 0;
-        const coords = [...densifyEdge(a, b, bulge), b].map((v) => toLngLat(frame, v));
+        const control = controls[i] ?? null;
+        const coords = [...densifyEdge(a, b, control), b].map((v) => toLngLat(frame, v));
         const active = (hover?.kind === 'edge' || hover?.kind === 'move-edge') && hover.index === i;
         shape.features.push({
           type: 'Feature',
           properties: { state: invalid ? 'bad' : active ? 'hover' : 'normal' },
           geometry: { type: 'LineString', coordinates: coords },
         });
-        const mid = edgePoint(a, b, bulge, 0.5);
+        const mid = edgePoint(a, b, control, 0.5);
         const [ax, ay] = px(toLngLat(frame, a));
         const [bx, by] = px(toLngLat(frame, b));
         handles.features.push({
@@ -292,7 +298,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   // ------------------------------------------------------------------ hit testing (screen space)
   function hitTest(point: Vec): Hit | null {
     if (!plot) return null;
-    const { frame, pts } = localPlot(plot);
+    const { frame, pts, controls } = localPlot(plot);
     const n = pts.length;
     const screen = plot.vertices.map(px);
     let best: Hit | null = null;
@@ -306,7 +312,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     });
     if (best) return best;
     for (let i = 0; i < n; i++) {
-      const mid = px(toLngLat(frame, edgePoint(pts[i], pts[(i + 1) % n], plot.bulges[i] ?? 0, 0.5)));
+      const mid = px(toLngLat(frame, edgePoint(pts[i], pts[(i + 1) % n], controls[i] ?? null, 0.5)));
       const d = dist(mid, point);
       if (d <= HANDLE_HIT_PX && d < bestD) {
         best = { kind: 'move-edge', index: i };
@@ -315,7 +321,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     }
     if (best) return best;
     for (let i = 0; i < n; i++) {
-      const line = [...densifyEdge(pts[i], pts[(i + 1) % n], plot.bulges[i] ?? 0), pts[(i + 1) % n]].map((v) => px(toLngLat(frame, v)));
+      const line = [...densifyEdge(pts[i], pts[(i + 1) % n], controls[i] ?? null), pts[(i + 1) % n]].map((v) => px(toLngLat(frame, v)));
       for (let k = 0; k < line.length - 1; k++) {
         const d = pointSegDist(point, line[k], line[k + 1]);
         if (d <= EDGE_HIT_PX && d < bestD) {
@@ -325,7 +331,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       }
     }
     if (best) return best;
-    const ring = outline(pts, plot.bulges, true).map((v) => px(toLngLat(frame, v)));
+    const ring = outline(pts, controls, true).map((v) => px(toLngLat(frame, v)));
     return pointInRing(point, ring) ? { kind: 'body' } : null;
   }
 
@@ -358,7 +364,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     }
     const previous = drawing.previous;
     drawing = null;
-    commit({ vertices: pts, bulges: pts.map(() => 0), closed: true }, previous);
+    commit({ vertices: pts, curves: pts.map(() => null), closed: true }, previous);
     cursor = null;
     rejection = null;
     closing = false;
@@ -366,28 +372,50 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   }
 
   // ------------------------------------------------------------------ editing
+  /** `before` with its corners moved to `vertices`; each curve keeps its shape relative to its edge. */
+  function reshape(before: Plot, vertices: LngLat[]): Plot {
+    const frame = frameAt(before.vertices[0]);
+    const old = before.vertices.map((v) => toLocal(frame, v));
+    const moved = vertices.map((v) => toLocal(frame, v));
+    const n = old.length;
+    const curves = before.curves.map((c, i): [LngLat, LngLat] | null => {
+      if (!c) return null;
+      const j = (i + 1) % n;
+      const carry = (p: LngLat) => toLngLat(frame, carryPoint(old[i], old[j], moved[i], moved[j], toLocal(frame, p)));
+      return [carry(c[0]), carry(c[1])];
+    });
+    return { vertices, curves, closed: before.closed };
+  }
+
   function applyDrag(point: Vec, lngLat: LngLat) {
     const d = drag;
     if (!d || !plot) return;
-    const next = clonePlot(d.before);
-    if (d.kind === 'vertex') {
-      next.vertices[d.index] = lngLat;
-    } else if (d.kind === 'curve') {
-      const { frame, pts } = localPlot(next);
+    let next: Plot;
+    if (d.kind === 'curve') {
+      next = clonePlot(d.before);
+      const { frame, pts, controls } = localPlot(next);
       const n = pts.length;
       const tol = STRAIGHTEN_PX * metresPerPx(frame, point);
-      next.bulges[d.index] = bulgeThrough(pts[d.index], pts[(d.index + 1) % n], toLocal(frame, lngLat), tol);
+      const c = pullEdge(pts[d.index], pts[(d.index + 1) % n], controls[d.index] ?? null, d.t, toLocal(frame, lngLat), tol);
+      next.curves[d.index] = c && [toLngLat(frame, c[0]), toLngLat(frame, c[1])];
+    } else if (d.kind === 'vertex') {
+      const vertices = d.before.vertices.slice();
+      vertices[d.index] = lngLat;
+      next = reshape(d.before, vertices);
     } else if (d.kind === 'move-edge') {
       const q = toLocal(d.frame, lngLat);
       const offset = (q[0] - d.start[0]) * d.normal[0] + (q[1] - d.start[1]) * d.normal[1];
-      next.vertices = moveEdge(d.pts, d.index, offset).map((v) => toLngLat(d.frame, v));
+      next = reshape(d.before, moveEdge(d.pts, d.index, offset).map((v) => toLngLat(d.frame, v)));
     } else {
       const q = toLocal(d.frame, lngLat);
       const delta: Vec = [q[0] - d.start[0], q[1] - d.start[1]];
-      next.vertices = d.before.vertices.map((v) => {
-        const l = toLocal(d.frame, v);
-        return toLngLat(d.frame, [l[0] + delta[0], l[1] + delta[1]]);
-      });
+      next = reshape(
+        d.before,
+        d.before.vertices.map((v) => {
+          const l = toLocal(d.frame, v);
+          return toLngLat(d.frame, [l[0] + delta[0], l[1] + delta[1]]);
+        }),
+      );
     }
     plot = next;
     update();
@@ -401,8 +429,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     next.vertices.splice(index, 1);
     // The edges before and after the corner merge into one straight edge.
     const prev = (index + n - 1) % n;
-    next.bulges[prev] = 0;
-    next.bulges.splice(index, 1);
+    next.curves[prev] = null;
+    next.curves.splice(index, 1);
     commit(next, before);
     hover = null;
     update();
@@ -444,7 +472,12 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     e.preventDefault(); // keep the map from panning while a handle is dragged
     const before = clonePlot(plot);
     if (hit.kind === 'vertex') drag = { kind: 'vertex', index: hit.index, before };
-    else if (hit.kind === 'edge') drag = { kind: 'curve', index: hit.index, before };
+    else if (hit.kind === 'edge') {
+      const { frame, pts, controls } = localPlot(before);
+      const i = hit.index;
+      const t = nearestParam(pts[i], pts[(i + 1) % pts.length], controls[i] ?? null, toLocal(frame, lngLatOf(e)));
+      drag = { kind: 'curve', index: i, before, t };
+    }
     else {
       const { frame, pts } = localPlot(before);
       const start = toLocal(frame, lngLatOf(e));
@@ -489,11 +522,12 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     if (drawing || !plot) return;
     const hit = hitTest(pointOf(e));
     if (hit?.kind !== 'edge') return;
-    const { frame, pts } = localPlot(plot);
-    const split = splitEdge(pts, plot.bulges, hit.index, toLocal(frame, lngLatOf(e)), NEAR_PX * metresPerPx(frame, pointOf(e)));
+    const { frame, pts, controls } = localPlot(plot);
+    const split = splitEdge(pts, controls, hit.index, toLocal(frame, lngLatOf(e)), NEAR_PX * metresPerPx(frame, pointOf(e)));
     if (!split) return;
     const before = clonePlot(plot);
-    commit({ vertices: split.pts.map((v) => toLngLat(frame, v)), bulges: split.bulges, closed: true }, before);
+    const curves = split.controls.map((c): [LngLat, LngLat] | null => c && [toLngLat(frame, c[0]), toLngLat(frame, c[1])]);
+    commit({ vertices: split.pts.map((v) => toLngLat(frame, v)), curves, closed: true }, before);
     update();
   };
 

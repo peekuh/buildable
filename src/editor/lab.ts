@@ -14,7 +14,7 @@ const out = document.getElementById('state')!;
 map.once('load', () => {
   const editor = createPlotEditor(map);
   editor.subscribe((s) => {
-    out.textContent = JSON.stringify({ mode: s.mode, blocked: s.blockedReason, issues: s.issues.map((i) => i.kind), corners: s.plot?.vertices.length, area: s.metrics?.areaM2.toFixed(1), bulges: s.plot?.bulges.map((b) => +b.toFixed(3)), undo: s.canUndo, redo: s.canRedo });
+    out.textContent = JSON.stringify({ mode: s.mode, blocked: s.blockedReason, issues: s.issues.map((i) => i.kind), corners: s.plot?.vertices.length, area: s.metrics?.areaM2.toFixed(1), curved: s.plot?.curves.filter(Boolean).length, undo: s.canUndo, redo: s.canRedo });
   });
   Object.assign(window, { map, editor, ready: true });
 });
