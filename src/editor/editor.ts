@@ -46,7 +46,7 @@ type Hit =
 
 type Drag =
   | { kind: 'vertex'; index: number; before: Plot }
-  | { kind: 'curve'; index: number; before: Plot; t: number }
+  | { kind: 'curve'; index: number; before: Plot; t: number; start: LngLat }
   | { kind: 'move-edge'; index: number; before: Plot; frame: Frame; pts: Vec[]; start: Vec; normal: Vec }
   | { kind: 'body'; before: Plot; frame: Frame; start: Vec };
 
@@ -396,7 +396,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       const { frame, pts, controls } = localPlot(next);
       const n = pts.length;
       const tol = STRAIGHTEN_PX * metresPerPx(frame, point);
-      const c = pullEdge(pts[d.index], pts[(d.index + 1) % n], controls[d.index] ?? null, d.t, toLocal(frame, lngLat), tol);
+      const q = toLocal(frame, lngLat);
+      const s = toLocal(frame, d.start);
+      const c = pullEdge(pts[d.index], pts[(d.index + 1) % n], controls[d.index] ?? null, d.t, [q[0] - s[0], q[1] - s[1]], tol);
       next.curves[d.index] = c && [toLngLat(frame, c[0]), toLngLat(frame, c[1])];
     } else if (d.kind === 'vertex') {
       const vertices = d.before.vertices.slice();
@@ -475,8 +477,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     else if (hit.kind === 'edge') {
       const { frame, pts, controls } = localPlot(before);
       const i = hit.index;
-      const t = nearestParam(pts[i], pts[(i + 1) % pts.length], controls[i] ?? null, toLocal(frame, lngLatOf(e)));
-      drag = { kind: 'curve', index: i, before, t };
+      const start = lngLatOf(e);
+      const t = nearestParam(pts[i], pts[(i + 1) % pts.length], controls[i] ?? null, toLocal(frame, start));
+      drag = { kind: 'curve', index: i, before, t, start };
     }
     else {
       const { frame, pts } = localPlot(before);

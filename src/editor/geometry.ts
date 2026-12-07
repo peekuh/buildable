@@ -122,20 +122,19 @@ export function nearestParam(p0: Vec, p1: Vec, c: Controls | null, q: Vec): numb
 }
 
 /**
- * Pull the point at parameter t of the edge to q: the controls move in proportion to their
- * influence at t, so the edge bends mostly near where it was grabbed (the drag a vector editor
- * does on a curve). Returns null when the result stays within `straightTol` metres of the chord,
- * so a small wiggle snaps the edge straight.
+ * Bend the edge by dragging it: the mouse moved by `delta` metres from where the edge was grabbed
+ * (parameter t). As in TestFit, the curve follows the mouse at reduced speed rather than sticking
+ * to it: the control nearer the grab point moves by the full `delta`, the other in proportion to
+ * its influence at t. Returns null when the result stays within `straightTol` metres of the chord,
+ * so dragging back near straight snaps the edge straight.
  */
-export function pullEdge(p0: Vec, p1: Vec, c: Controls | null, t: number, q: Vec, straightTol: number): Controls | null {
-  const tt = Math.max(0.05, Math.min(0.95, t));
+export function pullEdge(p0: Vec, p1: Vec, c: Controls | null, t: number, delta: Vec, straightTol: number): Controls | null {
   const base: Controls = c ?? [lerp(p0, p1, 1 / 3), lerp(p0, p1, 2 / 3)];
-  const delta = sub(q, edgePoint(p0, p1, base, tt));
-  const u = 1 - tt;
-  const b1 = 3 * u * u * tt;
-  const b2 = 3 * u * tt * tt;
-  const k = 1 / (b1 * b1 + b2 * b2);
-  const next: Controls = [add(base[0], scale(delta, b1 * k)), add(base[1], scale(delta, b2 * k))];
+  const u = 1 - t;
+  const b1 = 3 * u * u * t;
+  const b2 = 3 * u * t * t;
+  const top = Math.max(b1, b2, 1e-9);
+  const next: Controls = [add(base[0], scale(delta, b1 / top)), add(base[1], scale(delta, b2 / top))];
   const chord = sub(p1, p0);
   const l = len(chord);
   if (l < 1e-9) return null;
