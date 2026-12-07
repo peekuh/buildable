@@ -299,36 +299,21 @@ export function plotIssues(plot: Plot): PlotIssue[] {
 // ---------------------------------------------------------------------------------------------
 // Edits on closed plots, all in local metres.
 
-function lineIntersect(p: Vec, d: Vec, q: Vec, e: Vec): Vec | null {
-  const den = cross(d, e);
-  if (Math.abs(den) < 1e-12) return null;
-  return add(p, scale(d, cross(sub(q, p), e) / den));
-}
-
 /**
  * Move edge `i` of a closed outline parallel to itself by `offset` metres along its left normal.
- * Each end slides along its neighbour's chord so the neighbours keep their direction; when a
- * neighbour is nearly parallel to the moved edge, that end moves straight along the normal instead.
+ * As in TestFit, both of its corners shift by that same amount and the neighbouring edges simply
+ * follow them (turning and stretching), rather than keeping their directions.
  */
 export function moveEdge(pts: Vec[], i: number, offset: number): Vec[] {
   const n = pts.length;
-  const a = pts[i];
-  const b = pts[(i + 1) % n];
-  const d = sub(b, a);
+  const j = (i + 1) % n;
+  const d = sub(pts[j], pts[i]);
   const l = len(d);
   if (l < 1e-9) return pts;
   const shift = scale([-d[1] / l, d[0] / l], offset);
-  const a2 = add(a, shift);
-  const minSin = Math.sin(10 * DEG);
-  const slide = (corner: Vec, neighbour: Vec, moved: Vec): Vec => {
-    const e = sub(corner, neighbour);
-    const le = len(e);
-    if (le < 1e-9 || Math.abs(cross(d, e)) / (l * le) < minSin) return moved;
-    return lineIntersect(a2, d, neighbour, e) ?? moved;
-  };
   const out = pts.slice();
-  out[i] = slide(a, pts[(i + n - 1) % n], a2);
-  out[(i + 1) % n] = slide(b, pts[(i + 2) % n], add(b, shift));
+  out[i] = add(pts[i], shift);
+  out[j] = add(pts[j], shift);
   return out;
 }
 
