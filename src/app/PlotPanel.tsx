@@ -1,11 +1,12 @@
-import type { EditorState, PlotEditor } from '../editor';
+import { useEffect, useState } from 'react';
+import type { EdgeKind, EditorState, PlotEditor } from '../editor';
 import { formatRaiNganWah, formatSquareMetres } from './format';
 
 const MODE_HINTS: Record<EditorState['mode'], string> = {
   drawing:
     'Click to add corners · click the first corner or press Enter to close · Backspace removes the last corner · Esc cancels',
   editing:
-    "Drag corners · drag an edge's middle dot to curve it · drag the edge's square to move it · double-click an edge to add a corner",
+    "Drag corners · drag an edge to curve it · drag a straight edge's square to move it · double-click an edge to add a corner · drag an orange dot to change that setback · click front/side/rear to change an edge's kind",
   idle: 'Press Draw plot, then click the map to place corners.',
 };
 
@@ -76,6 +77,25 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
             </div>
           </dl>
 
+          {plot.closed && (
+            <div className="setbacks">
+              <h3>Setbacks</h3>
+              {(['front', 'side', 'rear'] as const).map((kind) => (
+                <SetbackInput
+                  key={kind}
+                  kind={kind}
+                  value={plot.setbacks[kind]}
+                  edges={plot.edgeKinds.filter((k) => k === kind).length}
+                  onChange={(metres) => editor?.setSetbacks({ [kind]: metres })}
+                />
+              ))}
+              <p className="setbacks-buildable">
+                Buildable area{' '}
+                <strong>{metrics?.buildableM2 != null ? formatSquareMetres(metrics.buildableM2) : '—'}</strong>
+              </p>
+            </div>
+          )}
+
           {state.issues.length > 0 && (
             <ul className="issues" aria-label="Plot issues">
               {state.issues.map((issue, index) => (
@@ -109,5 +129,42 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
         )
       )}
     </section>
+  );
+}
+
+interface SetbackInputProps {
+  kind: EdgeKind;
+  value: number;
+  edges: number;
+  onChange: (metres: number) => void;
+}
+
+/** A setback distance field that lets the user type freely and applies every valid number. */
+function SetbackInput({ kind, value, edges, onChange }: SetbackInputProps) {
+  const [text, setText] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(String(value));
+  }, [value, focused]);
+  return (
+    <label className="setback-row">
+      <span className="setback-kind">
+        {kind[0].toUpperCase() + kind.slice(1)} <span className="setback-count">({edges})</span>
+      </span>
+      <input
+        type="number"
+        min={0}
+        step={0.5}
+        value={text}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => {
+          setText(e.target.value);
+          const metres = Number(e.target.value);
+          if (e.target.value.trim() !== '' && Number.isFinite(metres) && metres >= 0) onChange(metres);
+        }}
+      />
+      <span className="setback-unit">m</span>
+    </label>
   );
 }

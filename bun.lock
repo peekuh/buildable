@@ -6,6 +6,7 @@
       "name": "buildable",
       "dependencies": {
         "cavalier-contours-js": "0.1.1",
+        "clipper2-ts": "3.0.0",
         "maplibre-gl": "^6.21.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -125,6 +126,8 @@
     "bidi-js": ["bidi-js@1.1.0", "", { "dependencies": { "require-from-string": "^2.0.2" } }, "sha512-fX1Onk0tdVPC7obPWB5EbJ1z7NVhLq4m2xZLq2YXBkxzMXIGRpNMU88n0EPgWseKl12J7zXs7qrDxPK4sRs2fg=="],
 
     "cavalier-contours-js": ["cavalier-contours-js@0.1.1", "", {}, "sha512-+8h+GfM80EznNDHrSpau9nX3/XTaRPb3ndQVMWQwO930mHdcTS2EoDY6uY99AZ4YWTUYVVoExs89f+bwrAZKJw=="],
+
+    "clipper2-ts": ["clipper2-ts@3.0.0", "", {}, "sha512-fpWBZ+rP3Hv7B1IfqoNZ2XI1Nc3yxbpAsd+mp+mlo7MQoj1hN83YInLSgy7JxHmUZNtn+QGehvPP9HZEZ+doKA=="],
 
     "csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
 

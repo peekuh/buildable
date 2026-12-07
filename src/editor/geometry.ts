@@ -242,7 +242,7 @@ export function localPlot(plot: Plot, frame = frameAt(plot.vertices[0])) {
 }
 
 export function measure(plot: Plot): PlotMetrics {
-  if (plot.vertices.length === 0) return { areaM2: 0, perimeterM: 0, edgeLengthsM: [] };
+  if (plot.vertices.length === 0) return { areaM2: 0, perimeterM: 0, edgeLengthsM: [], buildableM2: null };
   const { pts, controls } = localPlot(plot);
   const n = pts.length;
   const edges = plot.closed ? n : n - 1;
@@ -259,6 +259,7 @@ export function measure(plot: Plot): PlotMetrics {
     areaM2: plot.closed ? Math.abs(signed) : 0,
     perimeterM: edgeLengthsM.reduce((s, l) => s + l, 0),
     edgeLengthsM,
+    buildableM2: null,
   };
 }
 

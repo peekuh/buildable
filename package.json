@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "cavalier-contours-js": "0.1.1",
+    "clipper2-ts": "3.0.0",
     "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

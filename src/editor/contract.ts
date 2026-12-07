@@ -11,21 +11,36 @@ export type LngLat = [number, number];
  * `vertices.length - 1`.
  *
  * `curves[i]` is null for a straight edge, otherwise the two control points of edge `i` as a cubic
- * Bézier. Pulling any point of an edge bends it mostly there, so curves can be asymmetric.
+ * Bézier.
+ *
+ * `edgeKinds[i]` says which setback applies to edge `i`; `setbacks` holds the distance per kind.
  */
 export interface Plot {
   vertices: LngLat[];
   curves: ([LngLat, LngLat] | null)[];
   closed: boolean;
+  edgeKinds: EdgeKind[];
+  setbacks: Setbacks;
 }
+
+/** Front edges face the road; side and rear edges border neighbours. */
+export type EdgeKind = 'front' | 'side' | 'rear';
+
+/** Minimum distance in metres between a building and each kind of plot edge. */
+export type Setbacks = Record<EdgeKind, number>;
+
+/** A plot as given to `setPlot`: edge kinds and setbacks get defaults when left out. */
+export type PlotInput = Omit<Plot, 'edgeKinds' | 'setbacks'> & Partial<Pick<Plot, 'edgeKinds' | 'setbacks'>>;
 
 export interface PlotMetrics {
   /** Enclosed area in m²; 0 while the plot is open. */
   areaM2: number;
   /** Total outline length in m (arc length for curved edges). */
   perimeterM: number;
-  /** Length of each edge in m, same order as `Plot.bulges`. */
+  /** Length of each edge in m, same order as `Plot.curves`. */
   edgeLengthsM: number[];
+  /** Area left for building once setbacks are taken off, in m²; null while open or invalid. */
+  buildableM2: number | null;
 }
 
 export interface PlotIssue {
@@ -66,7 +81,11 @@ export interface PlotEditor {
   undo(): void;
   redo(): void;
   /** Replace the plot, e.g. with a sample plot. Undoable. */
-  setPlot(plot: Plot): void;
+  setPlot(plot: PlotInput): void;
+  /** Change setback distances (metres) for the current plot. Undoable. */
+  setSetbacks(setbacks: Partial<Setbacks>): void;
+  /** Set which setback edge `index` takes. Undoable. */
+  setEdgeKind(index: number, kind: EdgeKind): void;
   getState(): EditorState;
   /** Called on every state change; returns an unsubscribe function. */
   subscribe(listener: (state: EditorState) => void): () => void;
