@@ -15,13 +15,18 @@ export type LngLat = [number, number];
  *
  * `edgeKinds[i]` says which kind of setback edge `i` takes and `setbacks` the distance per kind;
  * `edgeSetbacks[i]`, when not null, is a distance set on that edge alone, overriding its kind's.
+ * `edgeKindsGuessed` stays true until the user picks a kind themselves, so automatic guesses
+ * (e.g. from the roads around the plot) may still replace them.
+ * `edgeRoadWidths[i]` is a road width the user entered for the road along edge `i`, in metres.
  */
 export interface Plot {
   vertices: LngLat[];
   curves: ([LngLat, LngLat] | null)[];
   closed: boolean;
   edgeKinds: EdgeKind[];
+  edgeKindsGuessed: boolean;
   edgeSetbacks: (number | null)[];
+  edgeRoadWidths: (number | null)[];
   setbacks: Setbacks;
 }
 
@@ -33,9 +38,10 @@ export const EDGE_KINDS: readonly EdgeKind[] = ['default', 'front', 'side', 'rea
 /** Minimum distance in metres between a building and each kind of plot edge. */
 export type Setbacks = Record<EdgeKind, number>;
 
-/** A plot as given to `setPlot`: edge kinds and setbacks get defaults when left out. */
-export type PlotInput = Omit<Plot, 'edgeKinds' | 'edgeSetbacks' | 'setbacks'> &
-  Partial<Pick<Plot, 'edgeKinds' | 'edgeSetbacks' | 'setbacks'>>;
+type PlotDefaults = 'edgeKinds' | 'edgeKindsGuessed' | 'edgeSetbacks' | 'edgeRoadWidths' | 'setbacks';
+
+/** A plot as given to `setPlot`: per-edge settings and setbacks get defaults when left out. */
+export type PlotInput = Omit<Plot, PlotDefaults> & Partial<Pick<Plot, PlotDefaults>>;
 
 /** The setback that applies to edge `i`, in metres. */
 export const edgeSetback = (plot: Plot, i: number): number => plot.edgeSetbacks[i] ?? plot.setbacks[plot.edgeKinds[i]];
@@ -99,6 +105,13 @@ export interface PlotEditor {
   setEdgeSetback(index: number, metres: number | null): void;
   /** Make a curved edge straight. Undoable. */
   straightenEdge(index: number): void;
+  /**
+   * Offer edge kinds worked out automatically (one per edge). Applied only while the plot's kinds
+   * are still a guess (`edgeKindsGuessed`); not an undo step of its own.
+   */
+  suggestEdgeKinds(kinds: EdgeKind[]): void;
+  /** Set the width of the road along edge `index`, or null to clear it. Undoable. */
+  setEdgeRoadWidth(index: number, metres: number | null): void;
   getState(): EditorState;
   /** Called on every state change; returns an unsubscribe function. */
   subscribe(listener: (state: EditorState) => void): () => void;

@@ -88,7 +88,9 @@ const clonePlot = (p: Plot): Plot => ({
   curves: p.curves.map((c) => (c ? [[c[0][0], c[0][1]], [c[1][0], c[1][1]]] : null)),
   closed: p.closed,
   edgeKinds: p.edgeKinds.slice(),
+  edgeKindsGuessed: p.edgeKindsGuessed,
   edgeSetbacks: p.edgeSetbacks.slice(),
+  edgeRoadWidths: p.edgeRoadWidths.slice(),
   setbacks: { ...p.setbacks },
 });
 
@@ -293,7 +295,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
           curves: drawing.pts.slice(1).map(() => null),
           closed: false,
           edgeKinds: drawing.pts.slice(1).map(() => 'side'),
+          edgeKindsGuessed: true,
           edgeSetbacks: drawing.pts.slice(1).map(() => null),
+          edgeRoadWidths: drawing.pts.slice(1).map(() => null),
           setbacks: drawing.previous?.setbacks ?? DEFAULT_SETBACKS,
         }
       : plot;
@@ -594,7 +598,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         curves: pts.map(() => null),
         closed: true,
         edgeKinds: defaultEdgeKinds(pts.map((v) => toLocal(frame, v)), []),
+        edgeKindsGuessed: true,
         edgeSetbacks: pts.map(() => null),
+        edgeRoadWidths: pts.map(() => null),
         setbacks: { ...(previous?.setbacks ?? DEFAULT_SETBACKS) },
       },
       previous,
@@ -711,6 +717,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     next.curves.splice(index, 1);
     next.edgeKinds.splice(index, 1);
     next.edgeSetbacks.splice(index, 1);
+    next.edgeRoadWidths.splice(index, 1);
     commit(next, before);
     hover = null;
     update();
@@ -843,7 +850,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     edgeKinds.splice(hit.index + 1, 0, edgeKinds[hit.index]);
     const edgeSetbacks = plot.edgeSetbacks.slice();
     edgeSetbacks.splice(hit.index + 1, 0, edgeSetbacks[hit.index]);
-    commit({ ...before, vertices: split.pts.map((v) => toLngLat(frame, v)), curves, edgeKinds, edgeSetbacks }, before);
+    const edgeRoadWidths = plot.edgeRoadWidths.slice();
+    edgeRoadWidths.splice(hit.index + 1, 0, edgeRoadWidths[hit.index]);
+    commit({ ...before, vertices: split.pts.map((v) => toLngLat(frame, v)), curves, edgeKinds, edgeSetbacks, edgeRoadWidths }, before);
     update();
   };
 
@@ -970,10 +979,22 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       if (drawing) editor.cancelDrawing();
       const edges = next.closed ? next.vertices.length : Math.max(0, next.vertices.length - 1);
       const frame = frameAt(next.vertices[0] ?? [0, 0]);
-      const local = localPlot({ ...next, edgeKinds: [], edgeSetbacks: [], setbacks: DEFAULT_SETBACKS }, frame);
-      const edgeKinds = next.edgeKinds?.length === edges ? next.edgeKinds : defaultEdgeKinds(local.pts, local.controls).slice(0, edges);
-      const edgeSetbacks = next.edgeSetbacks?.length === edges ? next.edgeSetbacks : edgeKinds.map(() => null);
-      commit(clonePlot({ ...next, edgeKinds, edgeSetbacks, setbacks: { ...DEFAULT_SETBACKS, ...next.setbacks } }), plot);
+      const empty = { edgeKinds: [], edgeKindsGuessed: true, edgeSetbacks: [], edgeRoadWidths: [], setbacks: DEFAULT_SETBACKS };
+      const local = localPlot({ ...next, ...empty }, frame);
+      const given = next.edgeKinds?.length === edges;
+      const edgeKinds = given ? next.edgeKinds! : defaultEdgeKinds(local.pts, local.controls).slice(0, edges);
+      const perEdge = <T,>(values: T[] | undefined): (T | null)[] => (values?.length === edges ? values : edgeKinds.map(() => null));
+      commit(
+        clonePlot({
+          ...next,
+          edgeKinds,
+          edgeKindsGuessed: next.edgeKindsGuessed ?? !given,
+          edgeSetbacks: perEdge(next.edgeSetbacks),
+          edgeRoadWidths: perEdge(next.edgeRoadWidths),
+          setbacks: { ...DEFAULT_SETBACKS, ...next.setbacks },
+        }),
+        plot,
+      );
       update();
     },
     setSetbacks(setbacks) {
@@ -988,9 +1009,10 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     },
     setEdgeKind(index, kind) {
       if (drawing || !plot || !(index in plot.edgeKinds)) return;
-      if (plot.edgeKinds[index] === kind && plot.edgeSetbacks[index] === null) return;
+      if (plot.edgeKinds[index] === kind && plot.edgeSetbacks[index] === null && !plot.edgeKindsGuessed) return;
       const next = clonePlot(plot);
       next.edgeKinds[index] = kind;
+      next.edgeKindsGuessed = false;
       next.edgeSetbacks[index] = null;
       commit(next, plot);
       update();
@@ -1009,6 +1031,22 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       if (drawing || !plot || !canStraighten(plot, index)) return;
       const next = clonePlot(plot);
       next.curves[index] = null;
+      commit(next, plot);
+      update();
+    },
+    suggestEdgeKinds(kinds) {
+      if (drawing || drag || !plot || !plot.edgeKindsGuessed || kinds.length !== plot.edgeKinds.length) return;
+      if (kinds.every((k, i) => k === plot!.edgeKinds[i])) return;
+      plot = { ...clonePlot(plot), edgeKinds: kinds.slice() };
+      update();
+    },
+    setEdgeRoadWidth(index, metres) {
+      if (drawing || !plot || !(index in plot.edgeRoadWidths)) return;
+      const value = metres === null ? null : Math.max(0, metres);
+      if (value !== null && !Number.isFinite(value)) return;
+      if (plot.edgeRoadWidths[index] === value) return;
+      const next = clonePlot(plot);
+      next.edgeRoadWidths[index] = value;
       commit(next, plot);
       update();
     },
