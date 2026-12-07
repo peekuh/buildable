@@ -10,9 +10,10 @@ export type LngLat = [number, number];
  * `vertices[0]`, so a closed plot has `bulges.length === vertices.length` and an open one
  * `vertices.length - 1`.
  *
- * `bulges[i]` is the curvature of edge `i`: `tan(θ / 4)` where θ is the arc's included angle.
- * `0` is a straight edge; positive bends to the left of the edge's direction of travel. This is the
- * DXF/cavalier-contours convention, so arcs stay exact instead of being stored as many points.
+ * `bulges[i]` is the curvature of edge `i`: `tan(θ / 4)` where θ is the arc's included angle,
+ * positive when the arc runs counter-clockwise (it then bulges to the right of the edge's
+ * direction of travel) and `0` for a straight edge. This is the DXF/cavalier-contours convention,
+ * so arcs stay exact instead of being stored as many points.
  */
 export interface Plot {
   vertices: LngLat[];

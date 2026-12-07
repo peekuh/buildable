@@ -1,0 +1,644 @@
+import type { FeatureCollection } from 'geojson';
+import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent, PointLike } from 'maplibre-gl';
+import type { CreatePlotEditor, EditorState, LngLat, Plot, PlotEditor } from './contract';
+import {
+  type Frame,
+  type Rejection,
+  type Vec,
+  bulgeThrough,
+  densifyEdge,
+  dist,
+  pointSegDist,
+  edgePoint,
+  frameAt,
+  localPlot,
+  measure,
+  moveEdge,
+  outline,
+  plotIssues,
+  rejectClose,
+  rejectNext,
+  splitEdge,
+  toLngLat,
+  toLocal,
+} from './geometry';
+
+// Screen-space tolerances, in CSS pixels.
+const CLOSE_PX = 12; // click this near the first corner to close
+const NEAR_PX = 6; // a new corner may not sit closer than this to an existing one
+const TOUCH_PX = 1; // a new edge may not pass closer than this to an existing edge
+const VERTEX_HIT_PX = 9;
+const HANDLE_HIT_PX = 9;
+const EDGE_HIT_PX = 7;
+const STRAIGHTEN_PX = 4; // curving an edge less than this snaps it straight
+
+const BLUE = '#2563eb';
+const RED = '#dc2626';
+const GREEN = '#16a34a';
+
+type Hit =
+  | { kind: 'vertex'; index: number }
+  | { kind: 'move-edge'; index: number }
+  | { kind: 'edge'; index: number }
+  | { kind: 'body' };
+
+type Drag =
+  | { kind: 'vertex'; index: number; before: Plot }
+  | { kind: 'curve'; index: number; before: Plot }
+  | { kind: 'move-edge'; index: number; before: Plot; frame: Frame; pts: Vec[]; start: Vec; normal: Vec }
+  | { kind: 'body'; before: Plot; frame: Frame; start: Vec };
+
+interface Drawing {
+  pts: LngLat[];
+  /** Plot that was showing before drawing started; restored on cancel. */
+  previous: Plot | null;
+}
+
+const emptyFc = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
+const clonePlot = (p: Plot): Plot => ({ vertices: p.vertices.map((v) => [v[0], v[1]]), bulges: p.bulges.slice(), closed: p.closed });
+
+export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor => {
+  let plot: Plot | null = null;
+  let drawing: Drawing | null = null;
+  let cursor: LngLat | null = null;
+  let rejection: Rejection | null = null;
+  let closing = false;
+  let hover: Hit | null = null;
+  let drag: Drag | null = null;
+  const past: (Plot | null)[] = [];
+  const future: (Plot | null)[] = [];
+  const listeners = new Set<(s: EditorState) => void>();
+  let state: EditorState = computeState();
+
+  // ------------------------------------------------------------------ map sources and layers
+  const SRC_SHAPE = 'plot-shape';
+  const SRC_DRAFT = 'plot-draft';
+  const SRC_HANDLES = 'plot-handles';
+  map.addSource(SRC_SHAPE, { type: 'geojson', data: emptyFc() });
+  map.addSource(SRC_DRAFT, { type: 'geojson', data: emptyFc() });
+  map.addSource(SRC_HANDLES, { type: 'geojson', data: emptyFc() });
+  const square = new Uint8Array(14 * 14 * 4);
+  for (let y = 0; y < 14; y++) {
+    for (let x = 0; x < 14; x++) {
+      const border = x < 2 || y < 2 || x > 11 || y > 11;
+      square.set(border ? [37, 99, 235, 255] : [255, 255, 255, 255], (y * 14 + x) * 4);
+    }
+  }
+  if (!map.hasImage('plot-square')) map.addImage('plot-square', { width: 14, height: 14, data: square });
+  const layers = [
+    'plot-fill',
+    'plot-edges',
+    'plot-draft-line',
+    'plot-draft-closing',
+    'plot-vertex',
+    'plot-move-handle',
+  ];
+  map.addLayer({
+    id: 'plot-fill',
+    type: 'fill',
+    source: SRC_SHAPE,
+    filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: { 'fill-color': ['case', ['get', 'invalid'], RED, BLUE], 'fill-opacity': 0.18 },
+  });
+  map.addLayer({
+    id: 'plot-edges',
+    type: 'line',
+    source: SRC_SHAPE,
+    filter: ['==', ['geometry-type'], 'LineString'],
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'state'], 'bad', RED, 'hover', '#1d4ed8', BLUE],
+      'line-width': ['match', ['get', 'state'], 'hover', 4, 'bad', 4, 2.5],
+    },
+  });
+  for (const dashed of [false, true]) {
+    map.addLayer({
+      id: dashed ? 'plot-draft-closing' : 'plot-draft-line',
+      type: 'line',
+      source: SRC_DRAFT,
+      filter: ['==', ['get', 'dashed'], dashed],
+      layout: { 'line-cap': dashed ? 'butt' : 'round' },
+      paint: {
+        'line-color': ['case', ['get', 'blocked'], RED, BLUE],
+        'line-width': 2,
+        ...(dashed ? { 'line-dasharray': [2, 2] } : {}),
+      },
+    });
+  }
+  map.addLayer({
+    id: 'plot-vertex',
+    type: 'circle',
+    source: SRC_HANDLES,
+    filter: ['==', ['get', 'kind'], 'vertex'],
+    paint: {
+      'circle-radius': ['case', ['get', 'active'], 7, 5],
+      'circle-color': '#ffffff',
+      'circle-stroke-color': ['case', ['get', 'closable'], GREEN, BLUE],
+      'circle-stroke-width': ['case', ['get', 'active'], 3, 2],
+    },
+  });
+  map.addLayer({
+    id: 'plot-move-handle',
+    type: 'symbol',
+    source: SRC_HANDLES,
+    filter: ['==', ['get', 'kind'], 'move'],
+    layout: {
+      'icon-image': 'plot-square',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'icon-rotate': ['get', 'angle'],
+      'icon-rotation-alignment': 'viewport',
+      'icon-pitch-alignment': 'viewport',
+      'icon-size': ['case', ['get', 'active'], 1.25, 0.9],
+    },
+  });
+
+  // ------------------------------------------------------------------ helpers
+  const px = (ll: LngLat) => {
+    const p = map.project(ll);
+    return [p.x, p.y] as Vec;
+  };
+  /** Metres covered by one CSS pixel at a screen point (depends on zoom and tilt). */
+  const metresPerPx = (frame: Frame, at: Vec) => {
+    const a = map.unproject(at as PointLike);
+    const b = map.unproject([at[0] + 1, at[1]]);
+    return dist(toLocal(frame, [a.lng, a.lat]), toLocal(frame, [b.lng, b.lat]));
+  };
+
+  function computeState(): EditorState {
+    const shown: Plot | null = drawing
+      ? { vertices: drawing.pts, bulges: drawing.pts.slice(1).map(() => 0), closed: false }
+      : plot;
+    return {
+      mode: drawing ? 'drawing' : plot ? 'editing' : 'idle',
+      plot: shown,
+      metrics: shown && shown.vertices.length ? measure(shown) : null,
+      issues: plot && !drawing ? plotIssues(plot) : [],
+      blockedReason: drawing ? (rejection?.reason ?? null) : null,
+      canUndo: drawing ? drawing.pts.length > 0 : past.length > 0,
+      canRedo: !drawing && future.length > 0,
+    };
+  }
+
+  function emit() {
+    state = computeState();
+    for (const l of listeners) l(state);
+  }
+
+  function commit(next: Plot | null, before: Plot | null) {
+    past.push(before);
+    future.length = 0;
+    plot = next;
+  }
+
+  // ------------------------------------------------------------------ rendering
+  function render() {
+    const shape = emptyFc();
+    const draft = emptyFc();
+    const handles = emptyFc();
+    const invalid = state.issues.length > 0;
+
+    if (drawing) {
+      const pts = drawing.pts;
+      if (pts.length) {
+        if (pts.length > 1) {
+          for (let i = 0; i < pts.length - 1; i++) {
+            shape.features.push({
+              type: 'Feature',
+              properties: { state: rejection?.edge === i ? 'bad' : 'normal' },
+              geometry: { type: 'LineString', coordinates: [pts[i], pts[i + 1]] },
+            });
+          }
+        }
+        if (cursor) {
+          const end = closing ? pts[0] : cursor;
+          draft.features.push({
+            type: 'Feature',
+            properties: { blocked: !!rejection, dashed: false },
+            geometry: { type: 'LineString', coordinates: [pts[pts.length - 1], end] },
+          });
+          if (pts.length >= 2 && !closing) {
+            draft.features.push({
+              type: 'Feature',
+              properties: { blocked: false, dashed: true },
+              geometry: { type: 'LineString', coordinates: [cursor, pts[0]] },
+            });
+          }
+          if (pts.length >= 2 && !rejection) {
+            const ring = [...pts, closing ? pts[0] : cursor, pts[0]];
+            shape.features.push({ type: 'Feature', properties: { invalid: false }, geometry: { type: 'Polygon', coordinates: [ring] } });
+          }
+        }
+        pts.forEach((v, i) =>
+          handles.features.push({
+            type: 'Feature',
+            properties: { kind: 'vertex', active: i === 0 && closing, closable: i === 0 && closing && !rejection },
+            geometry: { type: 'Point', coordinates: v },
+          }),
+        );
+      }
+    } else if (plot) {
+      const { frame, pts } = localPlot(plot);
+      const ring = outline(pts, plot.bulges, true).map((v) => toLngLat(frame, v));
+      shape.features.push({
+        type: 'Feature',
+        properties: { invalid },
+        geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] },
+      });
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % n];
+        const bulge = plot.bulges[i] ?? 0;
+        const coords = [...densifyEdge(a, b, bulge), b].map((v) => toLngLat(frame, v));
+        const active = (hover?.kind === 'edge' || hover?.kind === 'move-edge') && hover.index === i;
+        shape.features.push({
+          type: 'Feature',
+          properties: { state: invalid ? 'bad' : active ? 'hover' : 'normal' },
+          geometry: { type: 'LineString', coordinates: coords },
+        });
+        const mid = edgePoint(a, b, bulge, 0.5);
+        const [ax, ay] = px(toLngLat(frame, a));
+        const [bx, by] = px(toLngLat(frame, b));
+        handles.features.push({
+          type: 'Feature',
+          properties: {
+            kind: 'move',
+            active: hover?.kind === 'move-edge' && hover.index === i,
+            angle: (Math.atan2(by - ay, bx - ax) * 180) / Math.PI,
+          },
+          geometry: { type: 'Point', coordinates: toLngLat(frame, mid) },
+        });
+      }
+      plot.vertices.forEach((v, i) =>
+        handles.features.push({
+          type: 'Feature',
+          properties: { kind: 'vertex', active: hover?.kind === 'vertex' && hover.index === i, closable: false },
+          geometry: { type: 'Point', coordinates: v },
+        }),
+      );
+    }
+    (map.getSource(SRC_SHAPE) as GeoJSONSource).setData(shape);
+    (map.getSource(SRC_DRAFT) as GeoJSONSource).setData(draft);
+    (map.getSource(SRC_HANDLES) as GeoJSONSource).setData(handles);
+  }
+
+  function update() {
+    emit();
+    render();
+    map.doubleClickZoom[drawing || plot ? 'disable' : 'enable']();
+  }
+
+  // ------------------------------------------------------------------ hit testing (screen space)
+  function hitTest(point: Vec): Hit | null {
+    if (!plot) return null;
+    const { frame, pts } = localPlot(plot);
+    const n = pts.length;
+    const screen = plot.vertices.map(px);
+    let best: Hit | null = null;
+    let bestD = Infinity;
+    screen.forEach((s, i) => {
+      const d = dist(s, point);
+      if (d <= VERTEX_HIT_PX && d < bestD) {
+        best = { kind: 'vertex', index: i };
+        bestD = d;
+      }
+    });
+    if (best) return best;
+    for (let i = 0; i < n; i++) {
+      const mid = px(toLngLat(frame, edgePoint(pts[i], pts[(i + 1) % n], plot.bulges[i] ?? 0, 0.5)));
+      const d = dist(mid, point);
+      if (d <= HANDLE_HIT_PX && d < bestD) {
+        best = { kind: 'move-edge', index: i };
+        bestD = d;
+      }
+    }
+    if (best) return best;
+    for (let i = 0; i < n; i++) {
+      const line = [...densifyEdge(pts[i], pts[(i + 1) % n], plot.bulges[i] ?? 0), pts[(i + 1) % n]].map((v) => px(toLngLat(frame, v)));
+      for (let k = 0; k < line.length - 1; k++) {
+        const d = pointSegDist(point, line[k], line[k + 1]);
+        if (d <= EDGE_HIT_PX && d < bestD) {
+          best = { kind: 'edge', index: i };
+          bestD = d;
+        }
+      }
+    }
+    if (best) return best;
+    const ring = outline(pts, plot.bulges, true).map((v) => px(toLngLat(frame, v)));
+    return pointInRing(point, ring) ? { kind: 'body' } : null;
+  }
+
+  // ------------------------------------------------------------------ drawing
+  function evaluateDrawing(point: Vec, lngLat: LngLat) {
+    if (!drawing) return;
+    const pts = drawing.pts;
+    cursor = lngLat;
+    closing = pts.length >= 3 && dist(px(pts[0]), point) <= CLOSE_PX;
+    if (!pts.length) {
+      rejection = null;
+      return;
+    }
+    const frame = frameAt(pts[0]);
+    const local = pts.map((v) => toLocal(frame, v));
+    const mpp = metresPerPx(frame, point);
+    rejection = closing ? rejectClose(local, TOUCH_PX * mpp) : rejectNext(local, toLocal(frame, lngLat), NEAR_PX * mpp, TOUCH_PX * mpp);
+  }
+
+  function finishDrawing() {
+    if (!drawing) return;
+    const pts = drawing.pts;
+    const frame = frameAt(pts[0] ?? [0, 0]);
+    const mpp = cursor ? metresPerPx(frame, px(cursor)) : 0;
+    const why = rejectClose(pts.map((v) => toLocal(frame, v)), TOUCH_PX * mpp);
+    if (why) {
+      rejection = why;
+      update();
+      return;
+    }
+    const previous = drawing.previous;
+    drawing = null;
+    commit({ vertices: pts, bulges: pts.map(() => 0), closed: true }, previous);
+    cursor = null;
+    rejection = null;
+    closing = false;
+    update();
+  }
+
+  // ------------------------------------------------------------------ editing
+  function applyDrag(point: Vec, lngLat: LngLat) {
+    const d = drag;
+    if (!d || !plot) return;
+    const next = clonePlot(d.before);
+    if (d.kind === 'vertex') {
+      next.vertices[d.index] = lngLat;
+    } else if (d.kind === 'curve') {
+      const { frame, pts } = localPlot(next);
+      const n = pts.length;
+      const tol = STRAIGHTEN_PX * metresPerPx(frame, point);
+      next.bulges[d.index] = bulgeThrough(pts[d.index], pts[(d.index + 1) % n], toLocal(frame, lngLat), tol);
+    } else if (d.kind === 'move-edge') {
+      const q = toLocal(d.frame, lngLat);
+      const offset = (q[0] - d.start[0]) * d.normal[0] + (q[1] - d.start[1]) * d.normal[1];
+      next.vertices = moveEdge(d.pts, d.index, offset).map((v) => toLngLat(d.frame, v));
+    } else {
+      const q = toLocal(d.frame, lngLat);
+      const delta: Vec = [q[0] - d.start[0], q[1] - d.start[1]];
+      next.vertices = d.before.vertices.map((v) => {
+        const l = toLocal(d.frame, v);
+        return toLngLat(d.frame, [l[0] + delta[0], l[1] + delta[1]]);
+      });
+    }
+    plot = next;
+    update();
+  }
+
+  function deleteVertex(index: number) {
+    if (!plot || plot.vertices.length <= 3) return;
+    const before = clonePlot(plot);
+    const next = clonePlot(plot);
+    const n = next.vertices.length;
+    next.vertices.splice(index, 1);
+    // The edges before and after the corner merge into one straight edge.
+    const prev = (index + n - 1) % n;
+    next.bulges[prev] = 0;
+    next.bulges.splice(index, 1);
+    commit(next, before);
+    hover = null;
+    update();
+  }
+
+  // ------------------------------------------------------------------ events
+  const lngLatOf = (e: MapMouseEvent): LngLat => [e.lngLat.lng, e.lngLat.lat];
+  const pointOf = (e: MapMouseEvent): Vec => [e.point.x, e.point.y];
+  const canvas = map.getCanvas();
+
+  function setCursor() {
+    let c = '';
+    if (drag) c = drag.kind === 'body' ? 'grabbing' : 'move';
+    else if (drawing) c = rejection ? 'not-allowed' : closing ? 'pointer' : 'crosshair';
+    else if (hover) c = hover.kind === 'body' ? 'grab' : hover.kind === 'edge' ? 'pointer' : 'move';
+    canvas.style.cursor = c;
+  }
+
+  const onMove = (e: MapMouseEvent) => {
+    if (drawing) {
+      evaluateDrawing(pointOf(e), lngLatOf(e));
+      update();
+    } else if (drag) {
+      applyDrag(pointOf(e), lngLatOf(e));
+    } else {
+      const next = hitTest(pointOf(e));
+      if (JSON.stringify(next) !== JSON.stringify(hover)) {
+        hover = next;
+        render();
+      }
+    }
+    setCursor();
+  };
+
+  const onDown = (e: MapMouseEvent) => {
+    if (drawing || !plot || e.originalEvent.button !== 0) return;
+    const hit = hitTest(pointOf(e));
+    if (!hit) return;
+    e.preventDefault(); // keep the map from panning while a handle is dragged
+    const before = clonePlot(plot);
+    if (hit.kind === 'vertex') drag = { kind: 'vertex', index: hit.index, before };
+    else if (hit.kind === 'edge') drag = { kind: 'curve', index: hit.index, before };
+    else {
+      const { frame, pts } = localPlot(before);
+      const start = toLocal(frame, lngLatOf(e));
+      if (hit.kind === 'body') drag = { kind: 'body', before, frame, start };
+      else {
+        const n = pts.length;
+        const a = pts[hit.index];
+        const b = pts[(hit.index + 1) % n];
+        const l = dist(a, b);
+        drag = { kind: 'move-edge', index: hit.index, before, frame, pts, start, normal: [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] };
+      }
+    }
+    window.addEventListener('mouseup', onUp, { once: true });
+    setCursor();
+  };
+
+  const onUp = () => {
+    if (!drag) return;
+    const before = drag.before;
+    drag = null;
+    if (plot && JSON.stringify(plot) !== JSON.stringify(before)) {
+      past.push(before);
+      future.length = 0;
+    }
+    update();
+    setCursor();
+  };
+
+  const onClick = (e: MapMouseEvent) => {
+    if (!drawing) return;
+    evaluateDrawing(pointOf(e), lngLatOf(e));
+    if (closing) finishDrawing();
+    else if (!rejection) {
+      drawing.pts = [...drawing.pts, lngLatOf(e)];
+      evaluateDrawing(pointOf(e), lngLatOf(e));
+      update();
+    } else update();
+    setCursor();
+  };
+
+  const onDblClick = (e: MapMouseEvent) => {
+    if (drawing || !plot) return;
+    const hit = hitTest(pointOf(e));
+    if (hit?.kind !== 'edge') return;
+    const { frame, pts } = localPlot(plot);
+    const split = splitEdge(pts, plot.bulges, hit.index, toLocal(frame, lngLatOf(e)), NEAR_PX * metresPerPx(frame, pointOf(e)));
+    if (!split) return;
+    const before = clonePlot(plot);
+    commit({ vertices: split.pts.map((v) => toLngLat(frame, v)), bulges: split.bulges, closed: true }, before);
+    update();
+  };
+
+  const onContext = (e: MapMouseEvent) => {
+    if (drawing || !plot) return;
+    const hit = hitTest(pointOf(e));
+    if (hit?.kind !== 'vertex') return;
+    e.preventDefault();
+    deleteVertex(hit.index);
+  };
+
+  const onLeave = () => {
+    if (drawing) {
+      cursor = null;
+      rejection = null;
+      closing = false;
+      update();
+    }
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) editor.redo();
+      else editor.undo();
+    } else if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      editor.redo();
+    } else if (drawing && e.key === 'Enter') {
+      e.preventDefault();
+      finishDrawing();
+    } else if (drawing && e.key === 'Escape') {
+      e.preventDefault();
+      editor.cancelDrawing();
+    } else if (drawing && e.key === 'Backspace') {
+      e.preventDefault();
+      editor.undo();
+    } else if (!drawing && (e.key === 'Delete' || e.key === 'Backspace') && hover?.kind === 'vertex') {
+      e.preventDefault();
+      deleteVertex(hover.index);
+    }
+  };
+
+  // Handles are positioned from screen projections, so redraw when the camera turns.
+  const onRotate = () => render();
+
+  map.on('mousemove', onMove);
+  map.on('mousedown', onDown);
+  map.on('click', onClick);
+  map.on('dblclick', onDblClick);
+  map.on('contextmenu', onContext);
+  map.on('rotate', onRotate);
+  map.on('pitch', onRotate);
+  canvas.addEventListener('mouseleave', onLeave);
+  window.addEventListener('keydown', onKey);
+
+  // ------------------------------------------------------------------ public API
+  const editor: PlotEditor = {
+    startDrawing() {
+      if (drawing) return;
+      drawing = { pts: [], previous: plot };
+      plot = null;
+      hover = null;
+      rejection = null;
+      update();
+      setCursor();
+    },
+    cancelDrawing() {
+      if (!drawing) return;
+      plot = drawing.previous;
+      drawing = null;
+      cursor = null;
+      rejection = null;
+      closing = false;
+      update();
+      setCursor();
+    },
+    clear() {
+      if (drawing) editor.cancelDrawing();
+      if (!plot) return;
+      commit(null, plot);
+      hover = null;
+      update();
+    },
+    undo() {
+      if (drawing) {
+        drawing.pts = drawing.pts.slice(0, -1);
+        if (cursor) evaluateDrawing(px(cursor), cursor);
+        update();
+        return;
+      }
+      if (!past.length) return;
+      future.push(plot);
+      plot = past.pop() ?? null;
+      hover = null;
+      update();
+    },
+    redo() {
+      if (drawing || !future.length) return;
+      past.push(plot);
+      plot = future.pop() ?? null;
+      hover = null;
+      update();
+    },
+    setPlot(next) {
+      if (drawing) editor.cancelDrawing();
+      commit(clonePlot(next), plot);
+      update();
+    },
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    destroy() {
+      map.off('mousemove', onMove);
+      map.off('mousedown', onDown);
+      map.off('click', onClick);
+      map.off('dblclick', onDblClick);
+      map.off('contextmenu', onContext);
+      map.off('rotate', onRotate);
+      map.off('pitch', onRotate);
+      canvas.removeEventListener('mouseleave', onLeave);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onUp);
+      for (const id of layers) if (map.getLayer(id)) map.removeLayer(id);
+      for (const id of [SRC_SHAPE, SRC_DRAFT, SRC_HANDLES]) if (map.getSource(id)) map.removeSource(id);
+      listeners.clear();
+      canvas.style.cursor = '';
+    },
+  };
+
+  update();
+  return editor;
+};
+
+function pointInRing(p: Vec, ring: Vec[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
