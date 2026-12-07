@@ -1,0 +1,251 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  LngLatBounds,
+  Map as MapLibreMap,
+  NavigationControl,
+  ScaleControl,
+  setWorkerUrl,
+} from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { createPlotEditor, type EditorState, type PlotEditor } from '../editor';
+
+// MapLibre 6 resolves its worker beside its own module, which breaks once Vite bundles or
+// prebundles that module. Point it at the worker file Vite emits (hashed, self-contained).
+setWorkerUrl(maplibreWorkerUrl);
+
+interface MapDebug {
+  map: MapLibreMap;
+  readonly editor: PlotEditor | null;
+  readonly state: EditorState | null;
+}
+
+declare global {
+  interface Window {
+    /** Populated when the page is opened with `?debug`, for automated checks. */
+    __buildable?: MapDebug;
+  }
+}
+
+const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const SATELLITE_SOURCE_ID = 'esri-satellite';
+const SATELLITE_LAYER_ID = 'esri-satellite';
+const ESRI_ATTRIBUTION =
+  'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+const INITIAL_CENTER: [number, number] = [100.5603, 13.7375];
+const STYLE_TIMEOUT_MS = 20_000;
+
+type Basemap = 'street' | 'satellite';
+type MapStatus = 'loading' | 'ready' | 'error';
+
+interface MapViewProps {
+  onMapReady(map: MapLibreMap | null): void;
+  onEditorReady(editor: PlotEditor | null): void;
+  onEditorState(state: EditorState): void;
+}
+
+function applyBasemap(map: MapLibreMap, basemap: Basemap) {
+  if (!map.getLayer(SATELLITE_LAYER_ID)) return;
+  map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', basemap === 'satellite' ? 'visible' : 'none');
+}
+
+export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const editorRef = useRef<PlotEditor | null>(null);
+  const editorStateRef = useRef<EditorState | null>(null);
+  const basemapRef = useRef<Basemap>('street');
+  const callbacksRef = useRef({ onMapReady, onEditorReady, onEditorState });
+  const [basemap, setBasemap] = useState<Basemap>('street');
+  const [status, setStatus] = useState<MapStatus>('loading');
+
+  useEffect(() => {
+    callbacksRef.current = { onMapReady, onEditorReady, onEditorState };
+  }, [onMapReady, onEditorReady, onEditorState]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const map = new MapLibreMap({
+      container,
+      style: STYLE_URL,
+      center: INITIAL_CENTER,
+      zoom: 16,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 70,
+      canvasContextAttributes: { antialias: true },
+    });
+    mapRef.current = map;
+    map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
+    map.addControl(new ScaleControl({ unit: 'metric', maxWidth: 120 }), 'bottom-left');
+
+    const isDebug = new URLSearchParams(window.location.search).has('debug');
+    if (isDebug) {
+      window.__buildable = {
+        map,
+        get editor() {
+          return editorRef.current;
+        },
+        get state() {
+          return editorStateRef.current;
+        },
+      };
+    }
+
+    callbacksRef.current.onMapReady(map);
+
+    let disposed = false;
+    let styleLoaded = false;
+    let unsubscribe: (() => void) | null = null;
+
+    const styleTimer = window.setTimeout(() => {
+      if (!styleLoaded && !disposed) setStatus('error');
+    }, STYLE_TIMEOUT_MS);
+
+    const handleLoad = () => {
+      styleLoaded = true;
+      window.clearTimeout(styleTimer);
+
+      if (!map.getSource(SATELLITE_SOURCE_ID)) {
+        map.addSource(SATELLITE_SOURCE_ID, {
+          type: 'raster',
+          tiles: [
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: ESRI_ATTRIBUTION,
+        });
+      }
+      if (!map.getLayer(SATELLITE_LAYER_ID)) {
+        const firstSymbolLayer = map.getStyle().layers?.find((layer) => layer.type === 'symbol');
+        map.addLayer(
+          {
+            id: SATELLITE_LAYER_ID,
+            type: 'raster',
+            source: SATELLITE_SOURCE_ID,
+            layout: { visibility: 'none' },
+          },
+          firstSymbolLayer?.id,
+        );
+      }
+      applyBasemap(map, basemapRef.current);
+
+      const editor = createPlotEditor(map);
+      editorRef.current = editor;
+      const initialState = editor.getState();
+      editorStateRef.current = initialState;
+      unsubscribe = editor.subscribe((next) => {
+        editorStateRef.current = next;
+        callbacksRef.current.onEditorState(next);
+      });
+      callbacksRef.current.onEditorState(initialState);
+      callbacksRef.current.onEditorReady(editor);
+
+      setStatus('ready');
+    };
+
+    map.once('load', handleLoad);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(styleTimer);
+      map.off('load', handleLoad);
+      unsubscribe?.();
+      editorRef.current?.destroy();
+      editorRef.current = null;
+      editorStateRef.current = null;
+      mapRef.current = null;
+      callbacksRef.current.onEditorReady(null);
+      callbacksRef.current.onMapReady(null);
+      if (isDebug) delete window.__buildable;
+      map.remove();
+    };
+  }, []);
+
+  const changeBasemap = (next: Basemap) => {
+    setBasemap(next);
+    basemapRef.current = next;
+    if (mapRef.current) applyBasemap(mapRef.current, next);
+  };
+
+  const plotBounds = (): LngLatBounds | null => {
+    const plot = editorStateRef.current?.plot;
+    if (!plot || plot.vertices.length === 0) return null;
+    const bounds = new LngLatBounds();
+    for (const vertex of plot.vertices) bounds.extend(vertex);
+    for (const curve of plot.curves) {
+      if (!curve) continue;
+      bounds.extend(curve[0]);
+      bounds.extend(curve[1]);
+    }
+    return bounds;
+  };
+
+  const showTopView = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = plotBounds();
+    if (bounds) {
+      map.fitBounds(bounds, { padding: 80, pitch: 0, bearing: 0, duration: 900 });
+    } else {
+      map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
+    }
+  };
+
+  const showGlobeView = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    const bounds = plotBounds();
+    map.easeTo({
+      center: bounds ? bounds.getCenter() : map.getCenter(),
+      pitch: 60,
+      bearing: map.getBearing(),
+      duration: 900,
+    });
+  };
+
+  return (
+    <main className="map-shell">
+      <div ref={containerRef} className="map-canvas" />
+
+      <div className="map-controls">
+        <div className="segmented" role="group" aria-label="Basemap">
+          <button
+            type="button"
+            aria-pressed={basemap === 'street'}
+            onClick={() => changeBasemap('street')}
+          >
+            Street
+          </button>
+          <button
+            type="button"
+            aria-pressed={basemap === 'satellite'}
+            onClick={() => changeBasemap('satellite')}
+          >
+            Satellite
+          </button>
+        </div>
+
+        <div className="map-actions" role="group" aria-label="Camera">
+          <button type="button" onClick={showTopView}>
+            Top view
+          </button>
+          <button type="button" onClick={showGlobeView}>
+            Globe view
+          </button>
+        </div>
+      </div>
+
+      {status !== 'ready' && (
+        <div className={`map-status ${status === 'error' ? 'map-status-error' : ''}`} role="status">
+          {status === 'loading'
+            ? 'Loading the Bangkok map…'
+            : 'The map style could not load. Check your connection and reload.'}
+        </div>
+      )}
+    </main>
+  );
+}
