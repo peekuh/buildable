@@ -1,6 +1,6 @@
 import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent, PointLike } from 'maplibre-gl';
-import type { CreatePlotEditor, EdgeKind, EditorState, LngLat, Plot, PlotEditor, PlotInput } from './contract';
+import { type CreatePlotEditor, type EdgeKind, type EditorState, type LngLat, type Plot, type PlotEditor, type PlotInput, edgeSetback } from './contract';
 import {
   type Controls,
   type Frame,
@@ -26,6 +26,7 @@ import {
   toLocal,
 } from './geometry';
 import { DEFAULT_SETBACKS, defaultEdgeKinds, ringArea, setbackShape } from './setback';
+import { createContextMenu, createEdgePopup } from './edge-ui';
 
 // Screen-space tolerances, in CSS pixels.
 const CLOSE_PX = 12; // click this near the first corner to close
@@ -43,7 +44,6 @@ const BLUE = '#2563eb';
 const RED = '#dc2626';
 const GREEN = '#16a34a';
 const ORANGE = '#ea580c';
-const NEXT_KIND: Record<EdgeKind, EdgeKind> = { front: 'side', side: 'rear', rear: 'front' };
 
 type Hit =
   | { kind: 'vertex'; index: number }
@@ -57,7 +57,7 @@ type Drag =
   | { kind: 'vertex'; index: number; before: Plot }
   | { kind: 'curve'; index: number; before: Plot; t: number; start: LngLat }
   | { kind: 'move-edge'; index: number; before: Plot; frame: Frame; pts: Vec[]; start: Vec; normal: Vec }
-  | { kind: 'setback'; edgeKind: EdgeKind; before: Plot; frame: Frame; start: Vec; inward: Vec }
+  | { kind: 'setback'; index: number; before: Plot; frame: Frame; start: Vec; inward: Vec }
   | { kind: 'body'; before: Plot; frame: Frame; start: Vec };
 
 /** Per edge: its midpoint and the unit normal pointing into the plot, in local metres. */
@@ -87,6 +87,7 @@ const clonePlot = (p: Plot): Plot => ({
   curves: p.curves.map((c) => (c ? [[c[0][0], c[0][1]], [c[1][0], c[1][1]]] : null)),
   closed: p.closed,
   edgeKinds: p.edgeKinds.slice(),
+  edgeSetbacks: p.edgeSetbacks.slice(),
   setbacks: { ...p.setbacks },
 });
 
@@ -113,6 +114,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   let closing = false;
   let hover: Hit | null = null;
   let drag: Drag | null = null;
+  /** The edge whose popup is open, with the corner count it belongs to (any other plot closes it). */
+  let selected: { index: number; corners: number } | null = null;
   const past: (Plot | null)[] = [];
   const future: (Plot | null)[] = [];
   const listeners = new Set<(s: EditorState) => void>();
@@ -249,7 +252,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     type: 'symbol',
     source: SRC_HANDLES,
     filter: ['==', ['get', 'kind'], 'setback'],
-    layout: { ...labelText, 'text-field': ['get', 'label'], 'text-anchor': 'left', 'text-offset': [0.7, 0] },
+    layout: { ...labelText, 'text-field': ['get', 'label'], 'text-anchor': ['get', 'anchor'], 'text-radial-offset': 0.75 },
     paint: { 'text-color': ORANGE, ...halo },
   });
   map.addLayer({
@@ -260,6 +263,13 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     layout: { ...labelText, 'text-field': ['get', 'label'] },
     paint: { 'text-color': ['case', ['get', 'active'], '#1d4ed8', '#334155'], ...halo },
   });
+
+  const popup = createEdgePopup(map, {
+    kind: (kind: EdgeKind) => selected && editor.setEdgeKind(selected.index, kind),
+    setback: (metres) => selected && editor.setEdgeSetback(selected.index, metres),
+    close: () => select(null),
+  });
+  const menu = createContextMenu(map);
 
   // ------------------------------------------------------------------ helpers
   const px = (ll: LngLat) => {
@@ -280,6 +290,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
           curves: drawing.pts.slice(1).map(() => null),
           closed: false,
           edgeKinds: drawing.pts.slice(1).map(() => 'side'),
+          edgeSetbacks: drawing.pts.slice(1).map(() => null),
           setbacks: drawing.previous?.setbacks ?? DEFAULT_SETBACKS,
         }
       : plot;
@@ -287,7 +298,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     if (!plot || drawing || issues.length) buildable = null;
     else if (buildable?.plot !== plot) {
       const { frame, pts, controls } = localPlot(plot);
-      const shape = setbackShape(pts, controls, plot.edgeKinds.map((k) => plot!.setbacks[k]));
+      const shape = setbackShape(pts, controls, plot.edgeKinds.map((_, i) => edgeSetback(plot!, i)));
       buildable = { plot, frame, ...shape, areaM2: Math.abs(shape.buildable.reduce((s, r) => s + ringArea(r), 0)) };
     }
     const metrics = shown && shown.vertices.length ? measure(shown) : null;
@@ -302,11 +313,11 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     };
   }
 
-  /** Screen positions of each edge's setback dot and kind label. */
+  /** Screen positions of each edge's setback dot and kind label, and its outward direction on screen. */
   function sideHandles(p: Plot) {
     const { frame, pts, controls } = localPlot(p);
     return edgeSides(pts, controls).map(({ mid, inward }, i) => {
-      const d = p.setbacks[p.edgeKinds[i]];
+      const d = edgeSetback(p, i);
       const midLl = toLngLat(frame, mid);
       const sMid = px(midLl);
       const sIn = px(toLngLat(frame, [mid[0] + inward[0], mid[1] + inward[1]]));
@@ -318,7 +329,13 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       const label: Vec = [sMid[0] - dir[0] * KIND_LABEL_PX, sMid[1] - dir[1] * KIND_LABEL_PX];
       const dotLl = map.unproject(dot as PointLike);
       const labelLl = map.unproject(label as PointLike);
-      return { dot, dotLl: [dotLl.lng, dotLl.lat] as LngLat, label, labelLl: [labelLl.lng, labelLl.lat] as LngLat };
+      return {
+        dot,
+        dotLl: [dotLl.lng, dotLl.lat] as LngLat,
+        label,
+        labelLl: [labelLl.lng, labelLl.lat] as LngLat,
+        outward: [-dir[0], -dir[1]] as Vec,
+      };
     });
   }
 
@@ -394,7 +411,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         const b = pts[(i + 1) % n];
         const control = controls[i] ?? null;
         const coords = [...densifyEdge(a, b, control), b].map((v) => toLngLat(frame, v));
-        const active = (hover?.kind === 'edge' || hover?.kind === 'move-edge') && hover.index === i;
+        const active = ((hover?.kind === 'edge' || hover?.kind === 'move-edge') && hover.index === i) || selected?.index === i;
         shape.features.push({
           type: 'Feature',
           properties: { state: invalid ? 'bad' : active ? 'hover' : 'normal' },
@@ -414,6 +431,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
           geometry: { type: 'Point', coordinates: toLngLat(frame, edgePoint(a, b, null, 0.5)) },
         });
       }
+      const sides = sideHandles(plot);
       if (buildable) {
         const ll = (r: Vec[]) => {
           const out = r.map((v) => toLngLat(buildable!.frame, v));
@@ -425,20 +443,27 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         for (const r of buildable.buildable) {
           setback.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ll(r) } });
         }
-        sideHandles(plot).forEach((h, i) => {
-          const edgeKind = plot!.edgeKinds[i];
+        sides.forEach((h, i) => {
           handles.features.push({
             type: 'Feature',
-            properties: { kind: 'setback', active: hover?.kind === 'setback' && hover.index === i, label: formatMetres(plot!.setbacks[edgeKind]) },
+            properties: {
+              kind: 'setback',
+              active: hover?.kind === 'setback' && hover.index === i,
+              label: formatMetres(edgeSetback(plot!, i)),
+              // Text goes further into the plot, clear of the edge, its label and its handles.
+              anchor: textAnchorToward([-h.outward[0], -h.outward[1]]),
+            },
             geometry: { type: 'Point', coordinates: h.dotLl },
           });
+          if (selected?.index === i) return; // the edge's popup stands in for its label
           handles.features.push({
             type: 'Feature',
-            properties: { kind: 'edge-kind', active: hover?.kind === 'edge-kind' && hover.index === i, label: edgeKind },
+            properties: { kind: 'edge-kind', active: hover?.kind === 'edge-kind' && hover.index === i, label: plot!.edgeKinds[i] },
             geometry: { type: 'Point', coordinates: h.labelLl },
           });
         });
       }
+      if (selected) placePopup(plot, sides);
       plot.vertices.forEach((v, i) =>
         handles.features.push({
           type: 'Feature',
@@ -447,16 +472,32 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         }),
       );
     }
+    if (!selected) popup.hide();
     (map.getSource(SRC_SHAPE) as GeoJSONSource).setData(shape);
     (map.getSource(SRC_SETBACK) as GeoJSONSource).setData(setback);
     (map.getSource(SRC_DRAFT) as GeoJSONSource).setData(draft);
     (map.getSource(SRC_HANDLES) as GeoJSONSource).setData(handles);
   }
 
+  /** Put the selected edge's popup just outside the edge, on whichever side faces away from the plot. */
+  function placePopup(p: Plot, sides = sideHandles(p)) {
+    if (!selected) return;
+    const i = selected.index;
+    const [ox, oy] = sides[i].outward;
+    const side = Math.abs(ox) >= Math.abs(oy) ? (ox > 0 ? 'right' : 'left') : oy > 0 ? 'below' : 'above';
+    popup.show(sides[i].label, side, { kind: p.edgeKinds[i], metres: edgeSetback(p, i), manual: p.edgeSetbacks[i] !== null });
+  }
+
   function update() {
+    if (selected && (!plot || drawing || plot.vertices.length !== selected.corners)) selected = null;
     emit();
     render();
     map.doubleClickZoom[drawing || plot ? 'disable' : 'enable']();
+  }
+
+  function select(index: number | null) {
+    selected = index === null || !plot ? null : { index, corners: plot.vertices.length };
+    render();
   }
 
   // ------------------------------------------------------------------ hit testing (screen space)
@@ -550,6 +591,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         curves: pts.map(() => null),
         closed: true,
         edgeKinds: defaultEdgeKinds(pts.map((v) => toLocal(frame, v)), []),
+        edgeSetbacks: pts.map(() => null),
         setbacks: { ...(previous?.setbacks ?? DEFAULT_SETBACKS) },
       },
       previous,
@@ -594,10 +636,11 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       vertices[d.index] = lngLat;
       next = reshape(d.before, vertices);
     } else if (d.kind === 'setback') {
+      // Dragging an edge's dot sets that edge's own setback; other edges of its kind stay put.
       const q = toLocal(d.frame, lngLat);
       const moved = (q[0] - d.start[0]) * d.inward[0] + (q[1] - d.start[1]) * d.inward[1];
       next = clonePlot(d.before);
-      next.setbacks[d.edgeKind] = Math.max(0, Math.round((d.before.setbacks[d.edgeKind] + moved) * 10) / 10);
+      next.edgeSetbacks[d.index] = Math.max(0, Math.round((edgeSetback(d.before, d.index) + moved) * 10) / 10);
     } else if (d.kind === 'move-edge') {
       const q = toLocal(d.frame, lngLat);
       const offset = (q[0] - d.start[0]) * d.normal[0] + (q[1] - d.start[1]) * d.normal[1];
@@ -628,6 +671,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     next.curves[prev] = null;
     next.curves.splice(index, 1);
     next.edgeKinds.splice(index, 1);
+    next.edgeSetbacks.splice(index, 1);
     commit(next, before);
     hover = null;
     update();
@@ -663,13 +707,15 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   };
 
   const onDown = (e: MapMouseEvent) => {
-    if (drawing || !plot || e.originalEvent.button !== 0) return;
+    if (drawing || e.originalEvent.button !== 0) return;
+    // Any press closes the edge popup; a click on an edge (or its label) opens it again.
+    if (selected) select(null);
+    if (!plot) return;
     const hit = hitTest(pointOf(e));
     if (!hit) return;
     e.preventDefault(); // keep the map from panning while a handle is dragged
     if (hit.kind === 'edge-kind') {
-      // Clicking an edge's label cycles which setback applies to it.
-      editor.setEdgeKind(hit.index, NEXT_KIND[plot.edgeKinds[hit.index]]);
+      select(hit.index);
       return;
     }
     const before = clonePlot(plot);
@@ -677,7 +723,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     else if (hit.kind === 'setback') {
       const { frame, pts, controls } = localPlot(before);
       const { inward } = edgeSides(pts, controls)[hit.index];
-      drag = { kind: 'setback', edgeKind: before.edgeKinds[hit.index], before, frame, start: toLocal(frame, lngLatOf(e)), inward };
+      drag = { kind: 'setback', index: hit.index, before, frame, start: toLocal(frame, lngLatOf(e)), inward };
     }
     else if (hit.kind === 'edge') {
       const { frame, pts, controls } = localPlot(before);
@@ -704,11 +750,13 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   const onUp = () => {
     if (!drag) return;
-    const before = drag.before;
+    const done = drag;
     drag = null;
-    if (plot && JSON.stringify(plot) !== JSON.stringify(before)) {
-      past.push(before);
+    if (plot && JSON.stringify(plot) !== JSON.stringify(done.before)) {
+      past.push(done.before);
       future.length = 0;
+    } else if (done.kind === 'curve') {
+      selected = { index: done.index, corners: done.before.vertices.length };
     }
     update();
     setCursor();
@@ -737,16 +785,26 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     const curves = split.controls.map((c): [LngLat, LngLat] | null => c && [toLngLat(frame, c[0]), toLngLat(frame, c[1])]);
     const edgeKinds = plot.edgeKinds.slice();
     edgeKinds.splice(hit.index + 1, 0, edgeKinds[hit.index]);
-    commit({ ...before, vertices: split.pts.map((v) => toLngLat(frame, v)), curves, edgeKinds }, before);
+    const edgeSetbacks = plot.edgeSetbacks.slice();
+    edgeSetbacks.splice(hit.index + 1, 0, edgeSetbacks[hit.index]);
+    commit({ ...before, vertices: split.pts.map((v) => toLngLat(frame, v)), curves, edgeKinds, edgeSetbacks }, before);
     update();
   };
 
   const onContext = (e: MapMouseEvent) => {
     if (drawing || !plot) return;
     const hit = hitTest(pointOf(e));
-    if (hit?.kind !== 'vertex') return;
+    if (!hit) return;
     e.preventDefault();
-    deleteVertex(hit.index);
+    const p = plot;
+    if (hit.kind === 'vertex') {
+      menu.open(e.point, [{ label: 'Delete corner', disabled: p.vertices.length <= 3, run: () => deleteVertex(hit.index) }]);
+    } else if (hit.kind === 'edge' || hit.kind === 'move-edge' || hit.kind === 'edge-kind' || hit.kind === 'setback') {
+      menu.open(e.point, [
+        { label: 'Straighten edge', disabled: !p.curves[hit.index], run: () => editor.straightenEdge(hit.index) },
+        { label: 'Edge setback…', run: () => select(hit.index) },
+      ]);
+    }
   };
 
   const onLeave = () => {
@@ -775,6 +833,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     } else if (drawing && e.key === 'Escape') {
       e.preventDefault();
       editor.cancelDrawing();
+    } else if (selected && e.key === 'Escape') {
+      e.preventDefault();
+      select(null);
     } else if (drawing && e.key === 'Backspace') {
       e.preventDefault();
       editor.undo();
@@ -795,6 +856,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   map.on('rotate', onRotate);
   map.on('pitch', onRotate);
   map.on('zoom', onRotate);
+  // Panning keeps every map-anchored layer in place by itself; only the popup is ours to move.
+  const onPan = () => plot && !drawing && placePopup(plot);
+  map.on('move', onPan);
   canvas.addEventListener('mouseleave', onLeave);
   window.addEventListener('keydown', onKey);
 
@@ -850,9 +914,10 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       if (drawing) editor.cancelDrawing();
       const edges = next.closed ? next.vertices.length : Math.max(0, next.vertices.length - 1);
       const frame = frameAt(next.vertices[0] ?? [0, 0]);
-      const local = localPlot({ ...next, edgeKinds: [], setbacks: DEFAULT_SETBACKS }, frame);
+      const local = localPlot({ ...next, edgeKinds: [], edgeSetbacks: [], setbacks: DEFAULT_SETBACKS }, frame);
       const edgeKinds = next.edgeKinds?.length === edges ? next.edgeKinds : defaultEdgeKinds(local.pts, local.controls).slice(0, edges);
-      commit(clonePlot({ ...next, edgeKinds, setbacks: { ...DEFAULT_SETBACKS, ...next.setbacks } }), plot);
+      const edgeSetbacks = next.edgeSetbacks?.length === edges ? next.edgeSetbacks : edgeKinds.map(() => null);
+      commit(clonePlot({ ...next, edgeKinds, edgeSetbacks, setbacks: { ...DEFAULT_SETBACKS, ...next.setbacks } }), plot);
       update();
     },
     setSetbacks(setbacks) {
@@ -866,9 +931,28 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       update();
     },
     setEdgeKind(index, kind) {
-      if (drawing || !plot || !(index in plot.edgeKinds) || plot.edgeKinds[index] === kind) return;
+      if (drawing || !plot || !(index in plot.edgeKinds)) return;
+      if (plot.edgeKinds[index] === kind && plot.edgeSetbacks[index] === null) return;
       const next = clonePlot(plot);
       next.edgeKinds[index] = kind;
+      next.edgeSetbacks[index] = null;
+      commit(next, plot);
+      update();
+    },
+    setEdgeSetback(index, metres) {
+      if (drawing || !plot || !(index in plot.edgeSetbacks)) return;
+      const value = metres === null ? null : Math.max(0, metres);
+      if (value !== null && !Number.isFinite(value)) return;
+      if (plot.edgeSetbacks[index] === value) return;
+      const next = clonePlot(plot);
+      next.edgeSetbacks[index] = value;
+      commit(next, plot);
+      update();
+    },
+    straightenEdge(index) {
+      if (drawing || !plot || !plot.curves[index]) return;
+      const next = clonePlot(plot);
+      next.curves[index] = null;
       commit(next, plot);
       update();
     },
@@ -886,9 +970,12 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       map.off('rotate', onRotate);
       map.off('pitch', onRotate);
       map.off('zoom', onRotate);
+      map.off('move', onPan);
       canvas.removeEventListener('mouseleave', onLeave);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mouseup', onUp);
+      popup.destroy();
+      menu.close();
       for (const id of layers) if (map.getLayer(id)) map.removeLayer(id);
       for (const id of [SRC_SHAPE, SRC_SETBACK, SRC_DRAFT, SRC_HANDLES]) if (map.getSource(id)) map.removeSource(id);
       listeners.clear();
@@ -911,3 +998,9 @@ function pointInRing(p: Vec, ring: Vec[]): boolean {
 }
 
 const formatMetres = (m: number) => `${Number(m.toFixed(1))} m`;
+
+/** The text anchor that places a label on the `dir` side of its point (screen direction). */
+function textAnchorToward([x, y]: Vec): string {
+  if (Math.abs(x) >= Math.abs(y)) return x > 0 ? 'left' : 'right';
+  return y > 0 ? 'top' : 'bottom';
+}

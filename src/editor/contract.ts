@@ -13,24 +13,32 @@ export type LngLat = [number, number];
  * `curves[i]` is null for a straight edge, otherwise the two control points of edge `i` as a cubic
  * Bézier.
  *
- * `edgeKinds[i]` says which setback applies to edge `i`; `setbacks` holds the distance per kind.
+ * `edgeKinds[i]` says which kind of setback edge `i` takes and `setbacks` the distance per kind;
+ * `edgeSetbacks[i]`, when not null, is a distance set on that edge alone, overriding its kind's.
  */
 export interface Plot {
   vertices: LngLat[];
   curves: ([LngLat, LngLat] | null)[];
   closed: boolean;
   edgeKinds: EdgeKind[];
+  edgeSetbacks: (number | null)[];
   setbacks: Setbacks;
 }
 
-/** Front edges face the road; side and rear edges border neighbours. */
-export type EdgeKind = 'front' | 'side' | 'rear';
+/** Front edges face the road; side and rear edges border neighbours; default is anything else. */
+export type EdgeKind = 'default' | 'front' | 'side' | 'rear';
+
+export const EDGE_KINDS: readonly EdgeKind[] = ['default', 'front', 'side', 'rear'];
 
 /** Minimum distance in metres between a building and each kind of plot edge. */
 export type Setbacks = Record<EdgeKind, number>;
 
 /** A plot as given to `setPlot`: edge kinds and setbacks get defaults when left out. */
-export type PlotInput = Omit<Plot, 'edgeKinds' | 'setbacks'> & Partial<Pick<Plot, 'edgeKinds' | 'setbacks'>>;
+export type PlotInput = Omit<Plot, 'edgeKinds' | 'edgeSetbacks' | 'setbacks'> &
+  Partial<Pick<Plot, 'edgeKinds' | 'edgeSetbacks' | 'setbacks'>>;
+
+/** The setback that applies to edge `i`, in metres. */
+export const edgeSetback = (plot: Plot, i: number): number => plot.edgeSetbacks[i] ?? plot.setbacks[plot.edgeKinds[i]];
 
 export interface PlotMetrics {
   /** Enclosed area in m²; 0 while the plot is open. */
@@ -66,8 +74,9 @@ export interface EditorState {
  * The plot editor drives everything inside the map for drawing and editing the plot.
  *
  * It owns: its own MapLibre sources/layers (ids prefixed `plot-`), pointer handling on the map
- * canvas, and the keyboard shortcuts Enter / Escape / Backspace / Delete / Ctrl+Z / Ctrl+Shift+Z
- * (ignored while focus is in a text field). It never moves the camera.
+ * canvas, the edge popup (kind and setback of a clicked edge) and right-click menu, and the
+ * keyboard shortcuts Enter / Escape / Backspace / Delete / Ctrl+Z / Ctrl+Shift+Z (ignored while
+ * focus is in a text field). It never moves the camera.
  *
  * The shell owns: creating the map, layout, panels, camera buttons, basemap switching and search.
  */
@@ -82,10 +91,14 @@ export interface PlotEditor {
   redo(): void;
   /** Replace the plot, e.g. with a sample plot. Undoable. */
   setPlot(plot: PlotInput): void;
-  /** Change setback distances (metres) for the current plot. Undoable. */
+  /** Change the setback distance (metres) of edge kinds. Undoable. */
   setSetbacks(setbacks: Partial<Setbacks>): void;
-  /** Set which setback edge `index` takes. Undoable. */
+  /** Set the kind of edge `index`; it then takes that kind's distance. Undoable. */
   setEdgeKind(index: number, kind: EdgeKind): void;
+  /** Give edge `index` its own setback, or null to go back to its kind's. Undoable. */
+  setEdgeSetback(index: number, metres: number | null): void;
+  /** Make a curved edge straight. Undoable. */
+  straightenEdge(index: number): void;
   getState(): EditorState;
   /** Called on every state change; returns an unsubscribe function. */
   subscribe(listener: (state: EditorState) => void): () => void;

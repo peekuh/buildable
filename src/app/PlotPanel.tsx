@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { EdgeKind, EditorState, PlotEditor } from '../editor';
+import { EDGE_KINDS, type EdgeKind, type EditorState, type PlotEditor } from '../editor';
 import { formatRaiNganWah, formatSquareMetres } from './format';
 
 const MODE_HINTS: Record<EditorState['mode'], string> = {
   drawing:
     'Click to add corners · click the first corner or press Enter to close · Backspace removes the last corner · Esc cancels',
   editing:
-    "Drag corners · drag an edge to curve it · drag a straight edge's square to move it · double-click an edge to add a corner · drag an orange dot to change that setback · click front/side/rear to change an edge's kind",
+    "Drag corners · drag an edge to curve it · drag a straight edge's square to move it · double-click an edge to add a corner · click an edge to set its kind and setback · drag an orange dot to change that edge's setback · right-click an edge to straighten it",
   idle: 'Press Draw plot, then click the map to place corners.',
 };
 
@@ -79,8 +79,8 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
 
           {plot.closed && (
             <div className="setbacks">
-              <h3>Setbacks</h3>
-              {(['front', 'side', 'rear'] as const).map((kind) => (
+              <h3>Setbacks by edge kind</h3>
+              {EDGE_KINDS.map((kind) => (
                 <SetbackInput
                   key={kind}
                   kind={kind}

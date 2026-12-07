@@ -118,4 +118,4 @@ export function defaultEdgeKinds(pts: Vec[], controls: (Controls | null)[]): Edg
   return kinds;
 }
 
-export const DEFAULT_SETBACKS: Setbacks = { front: 3, side: 3, rear: 3 };
+export const DEFAULT_SETBACKS: Setbacks = { default: 3, front: 3, side: 3, rear: 3 };
