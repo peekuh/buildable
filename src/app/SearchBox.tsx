@@ -185,7 +185,7 @@ export function SearchBox({ onPick }: { onPick(lngLat: [number, number]): void }
       {open && (
         // Buttons keep focus in the field (mousedown is prevented) so the panel stays open.
         <div
-          className="absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col gap-1 overflow-hidden rounded-xl border border-border/70 bg-popover/95 p-1.5 shadow-xl shadow-black/25 ring-1 ring-foreground/5 backdrop-blur transition-[opacity,transform] duration-150 ease-out starting:translate-y-1 starting:scale-[0.98] starting:opacity-0 motion-reduce:transition-none"
+          className="absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col gap-1 overflow-hidden rounded-xl border border-border/70 bg-popover p-1.5 shadow-xl shadow-black/25 ring-1 ring-foreground/5 transition-[opacity,transform] duration-150 ease-out starting:translate-y-1 starting:scale-[0.98] starting:opacity-0 motion-reduce:transition-none"
           onMouseDown={(e) => e.preventDefault()}
         >
           {typing ? (

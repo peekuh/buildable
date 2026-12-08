@@ -17,7 +17,7 @@ export function AreaCard({ state }: AreaCardProps) {
   if (!plot) return null;
 
   return (
-    <Card size="sm" className="w-full gap-1.5 bg-card/90 p-2 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+    <Card size="sm" className="w-full gap-1.5 bg-card p-2 shadow-lg shadow-black/30 ring-foreground/15">
       <Row label="Area" value={metrics ? formatSquareMetres(metrics.areaM2) : '—'} sub={metrics ? formatRaiNganWah(metrics.areaM2) : 'pending'} />
       {plot.closed && <Row label="Buildable" value={metrics?.buildableM2 != null ? formatSquareMetres(metrics.buildableM2) : '—'} />}
 

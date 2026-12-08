@@ -33,7 +33,7 @@ export function BuildingTags({ map, state, site, kept, onToggleKeep }: { map: Ma
             variant="outline"
             size="xs"
             className={cn(
-              'absolute top-0 left-0 z-[3] h-auto rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shadow-lg shadow-black/25 backdrop-blur-md active:scale-[0.97]',
+              'absolute top-0 left-0 z-[3] h-auto rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shadow-lg shadow-black/25 active:scale-[0.97]',
               isKept
                 ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 dark:border-amber-500/60 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
                 : 'border-border bg-popover/90 text-popover-foreground hover:bg-muted dark:bg-popover/90 dark:hover:bg-muted',

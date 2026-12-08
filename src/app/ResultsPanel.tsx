@@ -24,7 +24,7 @@ interface Props {
 
 const MIN_PLATE_SLIDER_M2 = 300;
 
-const CARD = 'bg-card/90 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md';
+const CARD = 'bg-card shadow-lg shadow-black/30 ring-foreground/15';
 
 /**
  * The two designs side by side as compact tiles (pick one), and below them one card for the

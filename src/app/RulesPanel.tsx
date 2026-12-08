@@ -172,7 +172,7 @@ export function RulesPanel({
   return (
     <Popover open={details.open} onOpenChange={(open) => setDetails((d) => ({ open, focus: open ? d.focus : null }))}>
       <PopoverAnchor asChild>
-        <Card size="sm" className="w-full gap-0 overflow-hidden bg-card/90 py-0 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+        <Card size="sm" className="w-full gap-0 overflow-hidden bg-card py-0 shadow-lg shadow-black/30 ring-foreground/15">
           <div className="flex items-center gap-2 px-2 py-1.5">
             <span className="text-xs font-medium">Rules</span>
             {broken.length > 0 && <Badge variant="destructive">{broken.length} broken</Badge>}

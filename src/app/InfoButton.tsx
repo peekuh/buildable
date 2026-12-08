@@ -16,7 +16,7 @@ export function InfoButton() {
           variant="outline"
           size="icon"
           aria-label="Zone and map sources"
-          className="bg-card/90 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md active:scale-[0.97]"
+          className="bg-card shadow-lg shadow-black/30 ring-foreground/15 active:scale-[0.97]"
         >
           <Info />
         </Button>

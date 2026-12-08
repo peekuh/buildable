@@ -39,7 +39,7 @@ export function ViewCard({ controls, alerts, onAlerts, hasPlot }: ViewCardProps)
   const opacity = controls?.opacity ?? 100;
 
   return (
-    <Card size="sm" className="w-full gap-2 bg-card/90 p-3 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+    <Card size="sm" className="w-full gap-2 bg-card p-3 shadow-lg shadow-black/30 ring-foreground/15">
       <div className="flex items-center gap-2">
         <ToggleGroup
           type="single"

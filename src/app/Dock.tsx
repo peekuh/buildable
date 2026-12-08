@@ -65,7 +65,7 @@ export function Dock({
 
   return (
     <div className="fixed bottom-5 left-1/2 z-10 -translate-x-1/2" role="toolbar" aria-label="Tools">
-      <div className="relative flex items-center gap-1 rounded-xl border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-black/25 ring-1 ring-foreground/5 backdrop-blur">
+      <div className="relative flex items-center gap-1 rounded-xl border border-border/70 bg-card p-1.5 shadow-lg shadow-black/25 ring-1 ring-foreground/5">
         <ToolMenu tool={state.tool} onTool={(tool) => editor?.setTool(tool)} />
         <Separator orientation="vertical" />
         <SearchBox onPick={onPlace} />

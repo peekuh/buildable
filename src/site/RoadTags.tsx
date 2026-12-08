@@ -152,7 +152,7 @@ function RoadTag({ road: r, x, y, onWidth, onClose }: { road: Road; x: number; y
   const label = r.name ?? (r.roadClass ? roadClassName(r.roadClass) : 'Road');
   return (
     <div
-      className="pointer-events-auto absolute top-0 left-0 z-[3] flex items-center gap-1 rounded-full border border-border bg-popover/95 py-0.5 pr-1 pl-1 text-[11.5px] whitespace-nowrap text-popover-foreground shadow-lg shadow-black/25 backdrop-blur-md"
+      className="pointer-events-auto absolute top-0 left-0 z-[3] flex items-center gap-1 rounded-full border border-border bg-popover py-0.5 pr-1 pl-1 text-[11.5px] whitespace-nowrap text-popover-foreground shadow-lg shadow-black/25"
       style={{ transform: `translate(${x}px, ${y}px) translate(-50%, -50%)` }}
     >
       <Badge variant="secondary" className="pointer-events-none h-5 rounded-full px-2 text-[10.5px] font-semibold text-foreground">

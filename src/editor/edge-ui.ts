@@ -14,15 +14,15 @@ function isolate(el: HTMLElement) {
 // shadcn/ui dark popover look, set from TS because these nodes are built outside React. The
 // positioning stays hand-done so the fields can take focus (a MapLibre Marker cancels mousedown).
 const POPUP_CARD =
-  'absolute top-0 left-0 z-[4] flex items-center gap-1.5 rounded-lg border border-border bg-popover/95 p-1 ' +
-  'text-popover-foreground whitespace-nowrap shadow-lg shadow-black/30 backdrop-blur-md';
+  'absolute top-0 left-0 z-[4] flex items-center gap-1.5 rounded-lg border border-border bg-popover p-1 ' +
+  'text-popover-foreground whitespace-nowrap shadow-lg shadow-black/30';
 const FIELD =
   'h-7 rounded-md border border-input bg-input/40 px-1.5 text-xs text-foreground outline-none ' +
   'scheme-dark transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 ' +
   '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 const MENU_CARD =
-  'absolute z-[5] min-w-[160px] rounded-lg border border-border bg-popover/95 p-1 ' +
-  'text-popover-foreground shadow-lg shadow-black/30 backdrop-blur-md';
+  'absolute z-[5] min-w-[160px] rounded-lg border border-border bg-popover p-1 ' +
+  'text-popover-foreground shadow-lg shadow-black/30';
 const MENU_ITEM =
   'block w-full rounded-md px-2.5 py-1.5 text-left text-xs text-foreground transition-colors ' +
   'enabled:cursor-pointer enabled:hover:bg-muted disabled:cursor-default disabled:text-muted-foreground disabled:opacity-60';

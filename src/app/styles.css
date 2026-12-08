@@ -37,7 +37,7 @@ body {
   padding: 11px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--popover) 92%, transparent);
+  background: var(--popover);
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
   transform: translate(-50%, -50%);
   font-size: 12.5px;
@@ -71,9 +71,8 @@ body {
 .maplibregl-ctrl-group {
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
-  background: color-mix(in oklab, var(--popover) 92%, transparent) !important;
+  background: var(--popover) !important;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.35) !important;
-  backdrop-filter: blur(12px);
   overflow: hidden;
 }
 
@@ -99,10 +98,9 @@ body {
 .maplibregl-ctrl-scale {
   border-color: var(--muted-foreground) !important;
   border-radius: 3px;
-  background: color-mix(in oklab, var(--popover) 85%, transparent) !important;
+  background: var(--popover) !important;
   font-size: 10.5px !important;
   color: var(--muted-foreground);
-  backdrop-filter: blur(12px);
 }
 
 @media (prefers-reduced-motion: reduce) {
