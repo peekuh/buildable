@@ -1,11 +1,10 @@
-import { Bell, BellOff, Eye } from 'lucide-react';
+import { Bell, BellOff, Eye, Info } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTitle } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { CUT_COLORS } from '../massing/layer';
@@ -59,7 +58,8 @@ interface Row {
 /**
  * The rules that apply, one row each, broken first. A row carries at most an eye (show the rule
  * on the map) and a Fix (pull the boundary back, widen a road, or build fewer floors); Fix all
- * applies every fix at once. The name opens the rule's details.
+ * applies every fix at once. One details panel holds every rule's wording, failures and
+ * clauses; a rule's name opens it at that rule.
  */
 export function RulesPanel({
   evaluation,
@@ -74,6 +74,7 @@ export function RulesPanel({
   ignoreBoundary,
   onIgnoreBoundary,
 }: Props) {
+  const [details, setDetails] = useState<{ open: boolean; focus: string | null }>({ open: false, focus: null });
   if (!plotDrawn) return null;
   const designs = evaluation?.designs ?? [];
   const selected = designs.find((d) => d.id === choices.design) ?? null;
@@ -169,43 +170,72 @@ export function RulesPanel({
   };
 
   return (
-    <Card size="sm" className="w-full gap-0 overflow-hidden bg-card/90 py-0 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
-      <div className="flex items-center gap-2 px-2 py-1.5">
-        <span className="text-xs font-medium">Rules</span>
-        {broken.length > 0 && <Badge variant="destructive">{broken.length} broken</Badge>}
-        {fixes.length > 0 && (
-          <Button variant="secondary" size="xs" className="ml-auto active:scale-[0.97]" onClick={fixAll}>
-            Fix all
-          </Button>
-        )}
-      </div>
+    <Popover open={details.open} onOpenChange={(open) => setDetails((d) => ({ open, focus: open ? d.focus : null }))}>
+      <PopoverAnchor asChild>
+        <Card size="sm" className="w-full gap-0 overflow-hidden bg-card/90 py-0 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+          <div className="flex items-center gap-2 px-2 py-1.5">
+            <span className="text-xs font-medium">Rules</span>
+            {broken.length > 0 && <Badge variant="destructive">{broken.length} broken</Badge>}
+            <span className="ml-auto flex items-center gap-1">
+              {fixes.length > 0 && (
+                <Button variant="secondary" size="xs" className="active:scale-[0.97]" onClick={fixAll}>
+                  Fix all
+                </Button>
+              )}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Rule details"
+                    aria-expanded={details.open}
+                    className={cn('text-muted-foreground hover:text-foreground active:scale-[0.97]', details.open && 'bg-muted text-foreground')}
+                    onClick={() => setDetails((d) => ({ open: !d.open, focus: null }))}
+                  >
+                    <Info />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right">Rule details</TooltipContent>
+              </Tooltip>
+            </span>
+          </div>
 
-      <ScrollArea className="max-h-[min(46vh,26rem)]">
-        <div className="flex flex-col gap-0.5 px-1 pb-1">
-          {sorted.map((row) => (
-            <RuleRow
-              key={row.key}
-              row={row}
-              designIds={designIds}
-              choices={choices}
-              ignoreBoundary={ignoreBoundary}
-              onIgnoreBoundary={onIgnoreBoundary}
-              onFocusWarning={onFocusWarning}
-              onShowWarning={onShowWarning}
-              onChange={onChange}
-              onApply={apply}
-            />
-          ))}
-          {!evaluation && <p className="px-1.5 py-1 text-[11px] text-muted-foreground">Pick a building type in the dock.</p>}
-        </div>
-      </ScrollArea>
-    </Card>
+          <ScrollArea className="max-h-[min(46vh,26rem)]">
+            <div className="flex flex-col gap-0.5 px-1 pb-1">
+              {sorted.map((row) => (
+                <RuleRow
+                  key={row.key}
+                  row={row}
+                  choices={choices}
+                  ignoreBoundary={ignoreBoundary}
+                  onIgnoreBoundary={onIgnoreBoundary}
+                  onFocusWarning={onFocusWarning}
+                  onShowWarning={onShowWarning}
+                  onChange={onChange}
+                  onApply={apply}
+                  onOpenDetails={(key) => setDetails({ open: true, focus: key })}
+                />
+              ))}
+              {!evaluation && <p className="px-1.5 py-1 text-[11px] text-muted-foreground">Pick a building type in the dock.</p>}
+            </div>
+          </ScrollArea>
+        </Card>
+      </PopoverAnchor>
+      <PopoverContent
+        side="right"
+        align="start"
+        sideOffset={8}
+        className="w-[380px] gap-1 p-2 text-xs duration-200 ease-out data-[state=open]:slide-in-from-left-3 data-[state=closed]:duration-150"
+      >
+        <PopoverTitle className="px-1.5 pt-0.5 text-xs">Rule details</PopoverTitle>
+        <RuleDetails rows={sorted} designIds={designIds} focus={details.focus} />
+      </PopoverContent>
+    </Popover>
   );
 }
 
 interface RuleRowProps {
   row: Row;
-  designIds: DesignId[];
   choices: RuleChoices;
   ignoreBoundary: boolean;
   onIgnoreBoundary(on: boolean): void;
@@ -213,9 +243,10 @@ interface RuleRowProps {
   onShowWarning(key: WarningKey): void;
   onChange(next: Partial<RuleChoices>): void;
   onApply(fix: CheckFix | 'boundary'): void;
+  onOpenDetails(key: string): void;
 }
 
-function RuleRow({ row, designIds, choices, ignoreBoundary, onIgnoreBoundary, onFocusWarning, onShowWarning, onChange, onApply }: RuleRowProps) {
+function RuleRow({ row, choices, ignoreBoundary, onIgnoreBoundary, onFocusWarning, onShowWarning, onChange, onApply, onOpenDetails }: RuleRowProps) {
   const cut = row.eye && 'cut' in row.eye ? row.eye.cut : null;
   const warning = row.eye && 'warning' in row.eye ? row.eye.warning : null;
   const pinned = cut !== null && choices.cut === cut;
@@ -232,98 +263,17 @@ function RuleRow({ row, designIds, choices, ignoreBoundary, onIgnoreBoundary, on
 
   return (
     <div className={cn('flex items-center gap-0.5 rounded-md px-1 py-0.5', row.broken && 'bg-destructive/10')}>
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            variant="ghost"
-            size="xs"
-            className={cn(
-              'h-auto min-w-0 flex-1 justify-start px-1 py-1 text-left text-xs font-normal',
-              row.broken ? 'text-destructive' : row.ignored ? 'text-muted-foreground' : 'text-foreground',
-            )}
-          >
-            <span className="truncate">{row.label}</span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent side="right" align="start" sideOffset={8} className="w-80 gap-2 text-xs">
-          <PopoverHeader className="gap-1">
-            <PopoverTitle className="flex items-center gap-2 text-xs font-medium">
-              <span className="truncate">{row.label}</span>
-              {row.broken && <Badge variant="destructive">Broken</Badge>}
-              {row.ignored && <Badge variant="secondary">Ignored</Badge>}
-            </PopoverTitle>
-            {row.value && <PopoverDescription className="text-xs leading-relaxed">{row.value}</PopoverDescription>}
-          </PopoverHeader>
-
-          {row.breaks.length > 0 && (
-            <ul className="flex flex-col gap-0.5">
-              {row.breaks.map((why) => (
-                <li key={why} className="flex gap-1.5 leading-relaxed">
-                  <span className="text-destructive">·</span>
-                  {why}
-                </li>
-              ))}
-            </ul>
-          )}
-          {row.note && <p className="text-[11px] text-muted-foreground">{row.note}</p>}
-
-          {designIds.map((id) => {
-            const items = row.checks.filter((f) => f.design === id);
-            if (!items.length) return null;
-            return (
-              <div key={id} className="flex flex-col gap-0.5">
-                <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">Design {id}</span>
-                <ul className="flex flex-col gap-0.5">
-                  {items.map(({ check }) => (
-                    <li key={check.label} className="text-[11px] leading-relaxed">
-                      {check.detail}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-
-          {row.cite.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {row.cite.map((c) => {
-                const source = SOURCES[c.source];
-                return (
-                  <a
-                    key={`${c.source}:${c.clause}`}
-                    href={source.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={source.name}
-                    className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    {c.clause}
-                  </a>
-                );
-              })}
-            </div>
-          )}
-
-          {(row.eye || row.boundary) && (
-            <div className="flex flex-col gap-2 border-t pt-2">
-              {row.eye && (
-                <Button variant="ghost" size="xs" className="self-start active:scale-[0.97]" onClick={toggleEye}>
-                  <Eye data-icon="inline-start" />
-                  {eyeLabel}
-                </Button>
-              )}
-              {row.boundary && (
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor={`ignore-${row.key}`} className="text-[11px] font-normal">
-                    Ignore boundary conflicts
-                  </Label>
-                  <Switch id={`ignore-${row.key}`} size="sm" checked={ignoreBoundary} onCheckedChange={onIgnoreBoundary} />
-                </div>
-              )}
-            </div>
-          )}
-        </PopoverContent>
-      </Popover>
+      <Button
+        variant="ghost"
+        size="xs"
+        className={cn(
+          'h-auto min-w-0 flex-1 justify-start px-1 py-1 text-left text-xs font-normal',
+          row.broken ? 'text-destructive' : row.ignored ? 'text-muted-foreground' : 'text-foreground',
+        )}
+        onClick={() => onOpenDetails(row.key)}
+      >
+        <span className="truncate">{row.label}</span>
+      </Button>
 
       {row.eye && (
         <EyeToggle label={eyeLabel} pressed={pinned} color={cut ? CUT_COLORS[cut] : undefined} onHover={hoverEye} onClick={toggleEye} />
@@ -356,6 +306,71 @@ function RuleRow({ row, designIds, choices, ignoreBoundary, onIgnoreBoundary, on
           Fix
         </Button>
       )}
+    </div>
+  );
+}
+
+/** Every rule in one place: what it says, what fails it per design, and where it comes from. */
+function RuleDetails({ rows, designIds, focus }: { rows: Row[]; designIds: DesignId[]; focus: string | null }) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!focus) return;
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focus]);
+
+  return (
+    <div ref={listRef} className="flex max-h-[min(70vh,36rem)] flex-col overflow-y-auto overscroll-contain pr-1">
+        {rows.map((row) => (
+          <section
+            key={row.key}
+            data-rule={row.key}
+            className={cn('flex flex-col gap-1 rounded-md border-b border-border/60 px-1.5 py-2 last:border-b-0', focus === row.key && 'bg-muted/60')}
+          >
+            <h3 className="flex items-center gap-1.5 text-xs font-medium">
+              <span className={cn('truncate', row.broken && 'text-destructive', row.ignored && 'text-muted-foreground')}>{row.label}</span>
+              {row.ignored && <Badge variant="secondary">Ignored</Badge>}
+              {row.cite.length > 0 && (
+                <span className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
+                  {row.cite.map((c) => {
+                    const source = SOURCES[c.source];
+                    return (
+                      <a
+                        key={`${c.source}:${c.clause}`}
+                        href={source.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={source.name}
+                        className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        {c.clause}
+                      </a>
+                    );
+                  })}
+                </span>
+              )}
+            </h3>
+            {row.value && <p className="text-[11px] leading-relaxed text-muted-foreground">{row.value}</p>}
+            {row.breaks.map((why) => (
+              <p key={why} className="text-[11px] leading-relaxed text-destructive">
+                {why}
+              </p>
+            ))}
+            {row.note && <p className="text-[11px] text-muted-foreground">{row.note}</p>}
+            {designIds.map((id) =>
+              row.checks
+                .filter((f) => f.design === id)
+                .map(({ check }) => (
+                  <p key={`${id}:${check.label}`} className="text-[11px] leading-relaxed">
+                    <span className="mr-1 font-medium text-destructive">{id}</span>
+                    {check.detail}
+                  </p>
+                )),
+            )}
+          </section>
+        ))}
     </div>
   );
 }
