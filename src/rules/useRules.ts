@@ -17,9 +17,11 @@ export interface RuleChoices {
   station: 'auto' | 'yes' | 'no';
   design: DesignId;
   showEnvelope: boolean;
+  /** The user's floor cap per design; absent means as tall as the rules allow. */
+  maxFloors: Partial<Record<DesignId, number>>;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true };
+export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {} };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -100,10 +102,10 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         lengthM: edgeLength(a, b, controls[i] ?? null),
       };
     });
-    const job = { input: { pts, controls, edges, zone: choices.zone, type: choices.type, nearStation }, origin: frame.origin };
+    const job = { input: { pts, controls, edges, zone: choices.zone, type: choices.type, nearStation, maxFloors: choices.maxFloors }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
-  }, [plot, site, choices.zone, choices.type, nearStation]);
+  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors]);
 
   // The massing layer goes on top of the editor's layers, so it must be added after them.
   const layerRef = useRef<MassingLayer | null>(null);

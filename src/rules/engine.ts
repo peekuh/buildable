@@ -46,6 +46,8 @@ export interface RulesInput {
   zone: ZoneId;
   type: BuildingTypeId;
   nearStation: boolean;
+  /** Most floors (ground and parking included) the user wants per design; absent means no cap. */
+  maxFloors: Partial<Record<DesignId, number>>;
 }
 
 export type BlockUse = 'ground' | 'parking' | 'use';
@@ -79,6 +81,10 @@ export interface Design {
   envelope: Block[];
   heightM: number;
   floorsAbove: number;
+  /** Floors the rules allow before any cap the user set. */
+  legalFloors: number;
+  /** The user's cap, when it is lower than the legal floor count. */
+  floorCap: number | null;
   parkingFloors: number;
   totalM2: number;
   usableM2: number;
@@ -235,7 +241,7 @@ class Designer {
    * reached. Tower floors (high-rise) step in from the podium to keep their plate near the type's
    * size.
    */
-  stack(id: DesignId, regime: Regime, inset: number): Stack | null {
+  stack(id: DesignId, regime: Regime, inset: number, floorCap: number): Stack | null {
     const t = this.type;
     const base = this.baseDistances(regime);
     const plot = this.plotM2;
@@ -285,7 +291,7 @@ class Designer {
       let capacity = 0;
       for (let k = 0; k < parkingFloors; k++) {
         const s = slice(z + PARKING_FLOOR_M, 0);
-        if (s.areaM2 < MIN_PLATE_M2 || z + PARKING_FLOOR_M > heightCap || total + s.areaM2 > totalCap) return 'full';
+        if (s.areaM2 < MIN_PLATE_M2 || z + PARKING_FLOOR_M > heightCap || total + s.areaM2 > totalCap || 2 + k > floorCap) return 'full';
         push(z, z + PARKING_FLOOR_M, s, 'parking');
         z += PARKING_FLOOR_M;
         total += s.areaM2;
@@ -294,7 +300,7 @@ class Designer {
       }
       let unitArea = 0;
       let floors = 1 + parkingFloors;
-      while (floors < MAX_FLOORS) {
+      while (floors < Math.min(MAX_FLOORS, floorCap)) {
         const zTop = z + t.floorM;
         const s = slice(zTop, highRise ? towerExtra : 0);
         if (s.areaM2 < MIN_PLATE_M2 || zTop > heightCap || total + s.areaM2 > totalCap || usable + s.areaM2 > useCap) break;
@@ -354,25 +360,30 @@ class Designer {
   }
 
   design(id: DesignId): Design {
-    const highRise = id === 'A';
-    let regime: Regime = highRise ? 'highRise' : 'midRise';
-    let chosen = this.search(id, regime);
-    if (!highRise && chosen && chosen.heightM <= 9) {
-      // Low enough for MR55's smaller setbacks: try again with them.
-      const low = this.search(id, 'lowRise');
-      if (low && low.heightM <= 9 && low.usableM2 >= chosen.usableM2) {
-        chosen = low;
-        regime = 'lowRise';
-      }
-    }
-    return this.describe(id, regime, chosen);
+    const legal = this.best(id, Infinity);
+    const cap = this.input.maxFloors[id];
+    if (cap == null || !legal.stack || cap >= legal.stack.floorsAbove) return this.describe(id, legal.regime, legal.stack, legal.stack, null);
+    const capped = this.best(id, Math.max(1, Math.round(cap)));
+    return this.describe(id, capped.regime, capped.stack, legal.stack, Math.max(1, Math.round(cap)));
   }
 
-  private search(id: DesignId, regime: Regime): Stack | null {
+  /** The best stack for a design under a floor cap, and the setback regime it was built to. */
+  private best(id: DesignId, floorCap: number): { stack: Stack | null; regime: Regime } {
+    if (id === 'A') return { stack: this.search(id, 'highRise', floorCap), regime: 'highRise' };
+    const mid = this.search(id, 'midRise', floorCap);
+    if (mid && mid.heightM <= 9) {
+      // Low enough for MR55's smaller setbacks: try again with them.
+      const low = this.search(id, 'lowRise', floorCap);
+      if (low && low.heightM <= 9 && low.usableM2 >= mid.usableM2) return { stack: low, regime: 'lowRise' };
+    }
+    return { stack: mid, regime: 'midRise' };
+  }
+
+  private search(id: DesignId, regime: Regime, floorCap: number): Stack | null {
     let best: Stack | null = null;
     const score = (s: Stack) => (s.parkingProvided >= s.parkingRequired ? 1e9 : 0) + s.usableM2;
     for (const inset of TRIAL_INSETS) {
-      const s = this.stack(id, regime, inset);
+      const s = this.stack(id, regime, inset, floorCap);
       if (s && (!best || score(s) > score(best) + 0.5)) best = s;
     }
     return best;
@@ -395,7 +406,7 @@ class Designer {
     return out;
   }
 
-  private describe(id: DesignId, regime: Regime, s: Stack | null): Design {
+  private describe(id: DesignId, regime: Regime, s: Stack | null, legal: Stack | null, floorCap: number | null): Design {
     const t = this.type;
     const plot = this.plotM2;
     const highRise = id === 'A';
@@ -547,6 +558,14 @@ class Designer {
       }
     }
 
+    if (s && legal && floorCap != null) {
+      checks.push({
+        label: 'Height set by you',
+        status: 'info',
+        detail: `Capped at ${floorCap} floors (${m(s.heightM)}). The rules allow ${legal.floorsAbove} floors and ${m2(legal.totalM2)}; this leaves ${m2(Math.max(0, legal.totalM2 - s.totalM2))} unbuilt.`,
+        cite: [],
+      });
+    }
     const pass = checks.every((c) => c.status !== 'fail');
     const summary = !s
       ? 'Does not fit'
@@ -559,6 +578,8 @@ class Designer {
       envelope: this.envelope(regime),
       heightM: height,
       floorsAbove: s?.floorsAbove ?? 0,
+      legalFloors: legal?.floorsAbove ?? 0,
+      floorCap,
       parkingFloors: s?.parkingFloors ?? 0,
       totalM2: total,
       usableM2: usable,

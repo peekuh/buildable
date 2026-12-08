@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { BUILDING_TYPES, type BuildingTypeId, type Cite, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
-import type { Design, Evaluation } from '../rules/engine';
+import type { Design, DesignId, Evaluation } from '../rules/engine';
 import { type RuleChoices, STATION_RADIUS_M, TYPE_COLORS } from '../rules/useRules';
 import type { Station } from '../site/analyze';
 
@@ -88,7 +89,14 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
             </div>
             <div className="design-list">
               {evaluation.designs.map((d) => (
-                <DesignCard key={d.id} design={d} selected={choices.design === d.id} onSelect={() => onChange({ design: d.id })} unitWord={evaluation.type.unitWord} />
+                <DesignCard
+                  key={d.id}
+                  design={d}
+                  selected={choices.design === d.id}
+                  onSelect={() => onChange({ design: d.id })}
+                  onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })}
+                  unitWord={evaluation.type.unitWord}
+                />
               ))}
             </div>
             <p className="field-note">
@@ -128,7 +136,22 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
   );
 }
 
-function DesignCard({ design: d, selected, onSelect, unitWord }: { design: Design; selected: boolean; onSelect: () => void; unitWord: string | null }) {
+function withCap(caps: RuleChoices['maxFloors'], id: DesignId, cap: number | null): RuleChoices['maxFloors'] {
+  const next = { ...caps };
+  if (cap == null) delete next[id];
+  else next[id] = cap;
+  return next;
+}
+
+interface DesignCardProps {
+  design: Design;
+  selected: boolean;
+  onSelect: () => void;
+  onFloorCap: (cap: number | null) => void;
+  unitWord: string | null;
+}
+
+function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord }: DesignCardProps) {
   const fails = d.checks.filter((c) => c.status === 'fail').length;
   return (
     <article className={selected ? 'design is-selected' : 'design'}>
@@ -171,6 +194,7 @@ function DesignCard({ design: d, selected, onSelect, unitWord }: { design: Desig
           </div>
         </dl>
       )}
+      {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
       {selected && (
         <ul className="checklist">
           {d.checks.map((c, i) => (
@@ -189,5 +213,55 @@ function DesignCard({ design: d, selected, onSelect, unitWord }: { design: Desig
         </ul>
       )}
     </article>
+  );
+}
+
+/**
+ * Caps a design's height in floors. Holds its own value while dragged, since the design it
+ * reports back arrives a moment later from the worker.
+ */
+function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (cap: number | null) => void }) {
+  const shown = d.floorCap ?? d.legalFloors;
+  const [value, setValue] = useState(shown);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    if (!dragging) setValue(shown);
+  }, [shown, dragging]);
+  return (
+    <div className="floor-control">
+      <label>
+        <span>Floors</span>
+        <input
+          type="range"
+          min={1}
+          max={d.legalFloors}
+          step={1}
+          value={Math.min(value, d.legalFloors)}
+          onPointerDown={() => setDragging(true)}
+          onPointerUp={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setValue(v);
+            onFloorCap(v >= d.legalFloors ? null : v);
+          }}
+        />
+        <strong>
+          {Math.min(value, d.legalFloors)} of {d.legalFloors}
+        </strong>
+      </label>
+      <p className="field-note">
+        {d.floorCap != null ? (
+          <>
+            Capped below what the rules allow.{' '}
+            <button type="button" className="link-button" onClick={() => onFloorCap(null)}>
+              Back to the maximum
+            </button>
+          </>
+        ) : (
+          'As tall as the rules allow. Drag to build lower.'
+        )}
+      </p>
+    </div>
   );
 }
