@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { type CustomLayerInterface, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl';
+import { type CustomLayerInterface, type GeoJSONSource, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl';
 import type { LngLat } from '../editor';
-import type { Vec } from '../editor/geometry';
-import type { Block, BlockUse, CutBlock } from '../rules/engine';
+import { type Vec, frameAt, toLngLat } from '../editor/geometry';
+import type { Block, BlockUse, Cut } from '../rules/engine';
 
 const LAYER_ID = 'massing-3d';
 const MIN_ZOOM = 13; // below this the massing is a speck, and globe view needs another projection
@@ -12,8 +12,8 @@ export interface MassingScene {
   origin: LngLat;
   blocks: Block[];
   envelope: Block[];
-  /** The part of the space one rule removes, highlighted. */
-  cut: CutBlock[];
+  /** One rule shown: its line on the ground and what it trims off the design, as a wireframe. */
+  cut: Cut | null;
   useColor: string;
 }
 
@@ -28,6 +28,8 @@ const COLORS: Record<Exclude<BlockUse, 'use'>, string> = {
 };
 const ENVELOPE_COLOR = '#2f7fd8';
 const CUT_COLOR = '#f06a1d';
+const RULE_LINE_SOURCE = 'rule-line';
+const RULE_LINE_LAYER = 'rule-line';
 
 /**
  * Draws a design's massing and the space the rules allow, in the map's own 3D scene (a three.js
@@ -71,6 +73,29 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     },
   };
   map.addLayer(layer);
+  // A setback's line on the ground, drawn by MapLibre so it has a real width; under the massing.
+  map.addSource(RULE_LINE_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer(
+    {
+      id: RULE_LINE_LAYER,
+      type: 'line',
+      source: RULE_LINE_SOURCE,
+      paint: { 'line-color': CUT_COLOR, 'line-width': 3, 'line-dasharray': [2, 1.2] },
+      layout: { 'line-cap': 'butt' },
+    },
+    LAYER_ID,
+  );
+  const setRuleLine = (origin: LngLat | null, segments: [Vec, Vec][]) => {
+    const frame = origin ? frameAt(origin) : null;
+    const source = map.getSource(RULE_LINE_SOURCE) as GeoJSONSource | undefined;
+    source?.setData({
+      type: 'FeatureCollection',
+      features:
+        frame && segments.length
+          ? [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: segments.map(([a, b]) => [toLngLat(frame, a), toLngLat(frame, b)]) } }]
+          : [],
+    });
+  };
 
   // Materials are shared and outlive updates; only the geometry is rebuilt.
   const clear = () => {
@@ -90,14 +115,14 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     floorLines: new THREE.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.35 }),
     envelope: new THREE.MeshBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
     envelopeLines: new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.4, depthWrite: false }),
-    cut: new THREE.MeshBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }),
-    cutLines: new THREE.LineBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.9, depthWrite: false }),
+    cutLines: new THREE.LineBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.95 }),
   };
 
   return {
     update(next) {
       clear();
-      visible = !!next && (next.blocks.length > 0 || next.envelope.length > 0 || next.cut.length > 0);
+      visible = !!next && (next.blocks.length > 0 || next.envelope.length > 0 || !!next.cut?.blocks.length);
+      setRuleLine(next?.origin ?? null, next?.cut?.line ?? []);
       if (next) {
         const mc = MercatorCoordinate.fromLngLat(next.origin, 0);
         const s = mc.meterInMercatorCoordinateUnits();
@@ -130,19 +155,16 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
           lines.renderOrder = 2;
           group.add(lines);
         }
-        if (next.cut.length) {
-          const mesh = new THREE.Mesh(mergeGeometries(next.cut.map((b) => polygonPrism(b.polygons, b.z0, b.z1))), materials.cut);
-          mesh.renderOrder = 3;
-          group.add(mesh);
-          const outlines: number[] = [];
-          for (const b of next.cut) {
+        if (next.cut?.blocks.length) {
+          // Wireframe of what the rule trims off: each floor's outline, and the vertical edges.
+          const lines: number[] = [];
+          for (const b of next.cut.blocks) {
             const rings = b.polygons.flat();
-            ringLines(outlines, rings, b.z0);
-            ringLines(outlines, rings, b.z1);
+            const step = b.floors ? (b.z1 - b.z0) / b.floors : 0;
+            for (let k = 0; k <= b.floors; k++) ringLines(lines, rings, b.z0 + k * step);
+            if (b.z1 > b.z0) for (const r of rings) for (const [x, y] of r) lines.push(x, y, b.z0, x, y, b.z1);
           }
-          const lines = new THREE.LineSegments(lineGeometry(outlines), materials.cutLines);
-          lines.renderOrder = 4;
-          group.add(lines);
+          group.add(new THREE.LineSegments(lineGeometry(lines), materials.cutLines));
         }
       }
       map.triggerRepaint();
@@ -151,24 +173,14 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       clear();
       for (const m of Object.values(materials)) m.dispose();
       if (map.getLayer(LAYER_ID)) map.removeLayer(LAYER_ID);
+      if (map.getLayer(RULE_LINE_LAYER)) map.removeLayer(RULE_LINE_LAYER);
+      if (map.getSource(RULE_LINE_SOURCE)) map.removeSource(RULE_LINE_SOURCE);
     },
   };
 }
 
 function prism(rings: Vec[][], z0: number, z1: number): THREE.BufferGeometry {
   const shapes = rings.map((ring) => new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x, y))));
-  const g = new THREE.ExtrudeGeometry(shapes, { depth: z1 - z0, bevelEnabled: false, steps: 1 });
-  g.translate(0, 0, z0);
-  return g;
-}
-
-/** Like `prism`, for polygons with holes (outer ring first). */
-function polygonPrism(polygons: Vec[][][], z0: number, z1: number): THREE.BufferGeometry {
-  const shapes = polygons.map(([outer, ...holes]) => {
-    const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
-    shape.holes = holes.map((h) => new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
-    return shape;
-  });
   const g = new THREE.ExtrudeGeometry(shapes, { depth: z1 - z0, bevelEnabled: false, steps: 1 });
   g.translate(0, 0, z0);
   return g;

@@ -1,5 +1,5 @@
 import type { EdgeKind } from '../editor';
-import type { Controls, Vec } from '../editor/geometry';
+import { type Controls, type Vec, pointSegDist } from '../editor/geometry';
 import { ringArea } from '../editor/setback';
 import {
   ASSUMED_ROAD_M,
@@ -61,6 +61,8 @@ export interface Block {
   areaM2: number;
   floors: number;
   use: BlockUse;
+  /** Extra distance added to every edge's setback for these floors (open-ground trim, tower step-in). */
+  inset: number;
 }
 
 export type CheckStatus = 'pass' | 'fail' | 'info';
@@ -118,14 +120,17 @@ export interface CutBlock {
   z1: number;
   /** Outer ring, then holes. */
   polygons: Vec[][][];
+  floors: number;
 }
 
-/** What one rule removes from the allowed space, given all the others. */
+/** What one rule does to a design, given all the others. */
 export interface Cut {
+  /** The parts of the design's floors the rule trims off. */
   blocks: CutBlock[];
-  /** Removed from the ground floor, m². */
-  groundM2: number;
-  volumeM3: number;
+  /** Floor area trimmed, m². */
+  removedM2: number;
+  /** For setbacks: the line on the ground the building may not pass, as segments. */
+  line: [Vec, Vec][];
 }
 
 export interface Evaluation {
@@ -301,23 +306,23 @@ class Designer {
     // the result breaks MR55's open-ground rule.
     const build = (parkingFloors: number): Stack | 'full' | 'invalid' => {
       const blocks: Block[] = [];
-      const push = (z0: number, z1: number, s: Slice, use: BlockUse) => {
+      const push = (z0: number, z1: number, s: Slice, use: BlockUse, extra: number) => {
         const last = blocks[blocks.length - 1];
         if (last && last.use === use && last.rings === s.rings) {
           last.z1 = z1;
           last.floors += 1;
-        } else blocks.push({ z0, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use });
+        } else blocks.push({ z0, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use, inset: inset + extra });
       };
       let z = t.groundFloorM;
       let total = ground.areaM2;
       let usable = ground.areaM2;
       let maxFloor = ground.areaM2;
-      push(0, z, ground, 'ground');
+      push(0, z, ground, 'ground', 0);
       let capacity = 0;
       for (let k = 0; k < parkingFloors; k++) {
         const s = slice(z + PARKING_FLOOR_M, 0);
         if (s.areaM2 < MIN_PLATE_M2 || z + PARKING_FLOOR_M > heightCap || total + s.areaM2 > totalCap || 2 + k > floorCap) return 'full';
-        push(z, z + PARKING_FLOOR_M, s, 'parking');
+        push(z, z + PARKING_FLOOR_M, s, 'parking', 0);
         z += PARKING_FLOOR_M;
         total += s.areaM2;
         maxFloor = Math.max(maxFloor, s.areaM2);
@@ -329,7 +334,7 @@ class Designer {
         const zTop = z + t.floorM;
         const s = slice(zTop, highRise ? towerExtra : 0);
         if (s.areaM2 < MIN_PLATE_M2 || zTop > heightCap || total + s.areaM2 > totalCap || usable + s.areaM2 > useCap) break;
-        push(z, zTop, s, 'use');
+        push(z, zTop, s, 'use', highRise ? towerExtra : 0);
         z = zTop;
         total += s.areaM2;
         usable += s.areaM2;
@@ -426,56 +431,79 @@ class Designer {
       if (last && last.rings === s.rings) {
         last.z1 = z1;
         last.floors += 1;
-      } else out.push({ z0: z, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use: 'use' });
+      } else out.push({ z0: z, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use: 'use', inset: 0 });
     }
     return out;
   }
 
   /**
-   * For each rule that shapes the allowed space, the part of the plot's volume it removes on its
-   * own, up to the envelope's top: the road and neighbour setbacks are strips along their edges,
-   * the height plane a wedge rising from the road, the 23 m cap the band above it (shown up to
-   * twice its height). Rules can overlap; each is shown in full, not just what the others missed.
+   * For each rule that shapes the allowed space, what it does to this design:
+   * - `blocks`: the parts of the design's floors it trims off (the floor as it would be without
+   *   that rule, minus the floor as built), for drawing as a wireframe;
+   * - `line`: for setbacks, the line on the ground the building may not pass;
+   * - the 23 m cap is the ceiling outline at 23 m.
    */
-  cuts(regime: Regime, envelope: Block[]): Partial<Record<CutId, Cut>> {
-    const envTop = envelope.length ? envelope[envelope.length - 1].z1 : 0;
+  cuts(regime: Regime, blocks: Block[], envelope: Block[]): Partial<Record<CutId, Cut>> {
     const legal = legalSetbacks(this.input.edges, this.roads, regime);
+    const user = this.input.edges.map((e) => e.userSetbackM);
     const isRoad = (i: number) => this.roads.some((r) => r.edge === i);
-    const zero = this.input.edges.map(() => 0);
-    const only: Record<CutId, number[] | null> = {
-      road: this.roads.length ? legal.map((d, i) => (isRoad(i) ? d : 0)) : null,
-      neighbour: this.roads.length < this.input.edges.length ? legal.map((d, i) => (isRoad(i) ? 0 : d)) : null,
-      plane: this.main ? zero : null,
-      cap: regime !== 'highRise' ? zero : null,
-      user: this.input.edges.some((e) => e.userSetbackM > 0) ? this.input.edges.map((e) => e.userSetbackM) : null,
-    };
-    const plot = this.slicer.slice(zero).rings;
-    const nothing: Vec[][] = [];
-    const out: Partial<Record<CutId, Cut>> = {};
-    for (const id of Object.keys(only) as CutId[]) {
-      const base = only[id];
-      if (!base) continue;
-      const [from, top] = id === 'cap' ? [HIGH_RISE_M, 2 * HIGH_RISE_M] : [0, envTop];
-      const blocks: CutBlock[] = [];
-      let groundM2 = 0;
-      let volumeM3 = 0;
-      let prevKept: Vec[][] | null = null;
-      for (let z = from; z < top; z += ENVELOPE_STEP_M) {
-        const z1 = Math.min(top, z + ENVELOPE_STEP_M);
-        const kept = id === 'cap' ? nothing : this.slicer.slice(this.distances(base, z1, 0, id === 'plane')).rings;
-        const last = blocks[blocks.length - 1];
-        if (last && kept === prevKept && last.z1 === z) last.z1 = z1;
-        else {
-          const polygons = kept.length ? ringsDifference(plot, kept) : plot.map((r) => [r]);
-          if (polygons.length) blocks.push({ z0: z, z1, polygons });
+    const full = this.baseDistances(regime);
+    const plotRings = this.slicer.slice(user.map(() => 0)).rings;
+    // Setbacks without one rule (the others still apply), and that rule alone (for its line).
+    const setbackRules: Partial<Record<CutId, { without: number[]; alone: number[] }>> = {};
+    if (this.roads.length) {
+      setbackRules.road = {
+        without: legal.map((d, i) => Math.max(isRoad(i) ? 0 : d, user[i])),
+        alone: legal.map((d, i) => (isRoad(i) ? d : 0)),
+      };
+    }
+    if (this.roads.length < this.input.edges.length) {
+      setbackRules.neighbour = {
+        without: legal.map((d, i) => Math.max(isRoad(i) ? d : 0, user[i])),
+        alone: legal.map((d, i) => (isRoad(i) ? 0 : d)),
+      };
+    }
+    if (user.some((d) => d > 0)) setbackRules.user = { without: legal, alone: user };
+
+    const trims = (without: number[], plane: boolean) => {
+      const out: CutBlock[] = [];
+      let removedM2 = 0;
+      for (const b of blocks) {
+        const step = (b.z1 - b.z0) / b.floors;
+        let prev: { a: Vec[][]; k: Vec[][] } | null = null;
+        for (let f = 0; f < b.floors; f++) {
+          const z0 = b.z0 + f * step;
+          const z1 = z0 + step;
+          const kept = this.slicer.slice(this.distances(full, z1, b.inset)).rings;
+          const wider = this.slicer.slice(this.distances(without, z1, b.inset, plane)).rings;
+          const last = out[out.length - 1];
+          if (prev && prev.a === wider && prev.k === kept && last && last.z1 === z0) {
+            last.z1 = z1;
+            last.floors += 1;
+            removedM2 += polygonsArea(last.polygons);
+          } else if (wider !== kept) {
+            const polygons = ringsDifference(wider, kept);
+            const area = polygonsArea(polygons);
+            if (area > 0.5) {
+              out.push({ z0, z1, polygons, floors: 1 });
+              removedM2 += area;
+            }
+          }
+          prev = { a: wider, k: kept };
         }
-        prevKept = kept;
-        const current = blocks[blocks.length - 1];
-        const area = current && current.z1 === z1 ? polygonsArea(current.polygons) : 0;
-        if (z === from) groundM2 = area;
-        volumeM3 += area * (z1 - z);
       }
-      if (volumeM3 > 1) out[id] = { blocks, groundM2, volumeM3 };
+      return { blocks: out, removedM2 };
+    };
+
+    const out: Partial<Record<CutId, Cut>> = {};
+    for (const [id, rule] of Object.entries(setbackRules) as [CutId, { without: number[]; alone: number[] }][]) {
+      const line = innerEdges(this.slicer.slice(rule.alone).rings, plotRings);
+      out[id] = { ...trims(rule.without, true), line };
+    }
+    if (this.main) out.plane = { ...trims(full, false), line: [] };
+    if (regime !== 'highRise' && envelope.length) {
+      const top = envelope[envelope.length - 1];
+      out.cap = { blocks: [{ z0: HIGH_RISE_M, z1: HIGH_RISE_M, polygons: top.rings.map((r) => [r]), floors: 1 }], removedM2: 0, line: [] };
     }
     return out;
   }
@@ -653,7 +681,7 @@ class Designer {
       summary,
       blocks: s?.blocks ?? [],
       envelope,
-      cuts: this.cuts(regime, envelope),
+      cuts: this.cuts(regime, s?.blocks ?? [], envelope),
       heightM: height,
       floorsAbove: s?.floorsAbove ?? 0,
       legalFloors: legal?.floorsAbove ?? 0,
@@ -773,4 +801,19 @@ export function evaluate(input: RulesInput): Evaluation {
     designs: [d.design('A'), d.design('B')],
     assumptions: d.assumptions(),
   };
+}
+
+/** The parts of `rings` that don't lie on the plot boundary: where a setback line runs inside. */
+function innerEdges(rings: Vec[][], plotRings: Vec[][]): [Vec, Vec][] {
+  const onBoundary = (p: Vec) =>
+    plotRings.some((r) => r.some((a, i) => pointSegDist(p, a, r[(i + 1) % r.length]) < 0.05));
+  const out: [Vec, Vec][] = [];
+  for (const r of rings) {
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i];
+      const b = r[(i + 1) % r.length];
+      if (!onBoundary([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) out.push([a, b]);
+    }
+  }
+  return out;
 }

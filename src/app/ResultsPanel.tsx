@@ -120,7 +120,7 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
             <div className="card-heading">
               <h2 id="rules-heading">Rules that apply</h2>
             </div>
-            <p className="field-note">“Show in 3D” highlights in orange the space a rule takes away from the plot, on design {choices.design}.</p>
+            <p className="field-note">“Show” draws a rule in orange on design {choices.design}: a setback as its line on the ground, and the parts of floors the rule trims off as a wireframe.</p>
             <dl className="rule-list">
               {evaluation.rules.map((r) => (
                 <div key={r.label + r.value} className="rule-row">
@@ -239,7 +239,8 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeN
 }
 
 /**
- * Highlights in 3D the space one rule removes from the plot. Hover previews it; a click pins it.
+ * Shows one rule on the map: a setback's line on the ground, and as a wireframe the parts of the
+ * selected design's floors the rule trims off. Hover previews it; a click pins it.
  */
 function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design: Design; choices: RuleChoices; onChange: (next: Partial<RuleChoices>) => void }) {
   const cut = design.cuts[cutId];
@@ -247,8 +248,12 @@ function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design:
     return <span className="cut-none">{cutId === 'cap' && design.id === 'A' ? 'Applies to design B' : `No effect on design ${design.id}`}</span>;
   }
   const pinned = choices.cut === cutId;
-  const amount =
-    cutId === 'cap' ? `the space above 23 m` : cutId === 'plane' ? `${fmt(cut.volumeM3)} m³ by the road` : `${fmt(cut.groundM2)} m² of ground`;
+  const effect =
+    cutId === 'cap'
+      ? 'ceiling at 23 m'
+      : cut.removedM2 > 1
+        ? `trims ${fmt(cut.removedM2)} m² of floor`
+        : `doesn't trim design ${design.id}${cutId === 'plane' ? '' : ': another setback already holds it at least as far back'}`;
   return (
     <button
       type="button"
@@ -261,7 +266,7 @@ function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design:
       onClick={() => onChange({ cut: pinned ? null : cutId })}
     >
       <span className="cut-swatch" />
-      {pinned ? 'Shown' : 'Show in 3D'} · takes {amount}
+      {pinned ? 'Shown' : 'Show'} · {effect}
     </button>
   );
 }
