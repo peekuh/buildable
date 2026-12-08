@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 /** Nominatim's Bangkok viewbox: west, north, east, south. `bounded=0` only biases results. */
 const BANGKOK_VIEWBOX = '100.327,13.955,100.938,13.494';
-const MIN_QUERY_LENGTH = 3;
-const DEBOUNCE_MS = 400;
+const MIN_QUERY_LENGTH = 2;
+const DEBOUNCE_MS = 300; // Nominatim allows about one request a second
+// Examples the empty field cycles through, so it's clear what can be searched for.
+const EXAMPLES = ['Asok', 'Sukhumvit Soi 24', 'Benchasiri Park', 'Thong Lo', 'Siam Paragon', 'Ari', 'Sathorn', 'Ekkamai'];
+const EXAMPLE_MS = 2200;
 
 interface NominatimPlace {
   place_id: number;
@@ -47,6 +50,13 @@ export function SearchBox({ onPick }: SearchBoxProps) {
   const [pickedLabel, setPickedLabel] = useState('');
   const controllerRef = useRef<AbortController | null>(null);
   const timerRef = useRef<number | null>(null);
+  const [example, setExample] = useState(0);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (query || focused) return;
+    const t = window.setInterval(() => setExample((i) => (i + 1) % EXAMPLES.length), EXAMPLE_MS);
+    return () => window.clearInterval(t);
+  }, [query, focused]);
 
   const search = useCallback(async (rawQuery: string) => {
     const trimmed = rawQuery.trim();
@@ -152,20 +162,36 @@ export function SearchBox({ onPick }: SearchBoxProps) {
   return (
     <section className="card search-card" aria-labelledby="search-heading">
       <h2 id="search-heading">Find a place</h2>
-      <form className="search-form" onSubmit={handleSubmit} role="search">
-        <label className="visually-hidden" htmlFor="place-search">
-          Search Bangkok places
-        </label>
-        <input
-          id="place-search"
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Asok, Sukhumvit, Benchasiri Park…"
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </form>
+      <div className="search-field">
+        <form className="search-form" onSubmit={handleSubmit} role="search">
+          <label className="visually-hidden" htmlFor="place-search">
+            Search Bangkok places
+          </label>
+          <input
+            id="place-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={`Search Bangkok, e.g. ${EXAMPLES[example]}`}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </form>
+        {focused && results.length > 0 && status === 'ready' && (
+          <ul className="search-results" role="listbox">
+            {results.map((place) => (
+              <li key={place.place_id}>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handlePick(place)}>
+                  <span className="search-result-title">{placeTitle(place)}</span>
+                  <span className="search-result-sub">{place.display_name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {status === 'loading' && <p className="search-status">Searching…</p>}
       {status === 'empty' && (
@@ -181,19 +207,6 @@ export function SearchBox({ onPick }: SearchBoxProps) {
       {status === 'picked' && <p className="search-status">Flying to {pickedLabel}.</p>}
       {status === 'idle' && trimmed.length > 0 && trimmed.length < MIN_QUERY_LENGTH && (
         <p className="search-status">Type at least {MIN_QUERY_LENGTH} characters.</p>
-      )}
-
-      {results.length > 0 && status === 'ready' && (
-        <ul className="search-results">
-          {results.map((place) => (
-            <li key={place.place_id}>
-              <button type="button" onClick={() => handlePick(place)}>
-                <span className="search-result-title">{placeTitle(place)}</span>
-                <span className="search-result-sub">{place.display_name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
       )}
     </section>
   );
