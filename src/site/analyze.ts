@@ -27,8 +27,16 @@ export interface SiteAnalysis {
   roadsInside: RoadRef[];
   /** Edge kinds that follow from the roads (fronts on roads), or null when no edge has a road. */
   suggestedKinds: EdgeKind[] | null;
+  /** The nearest mass-transit station within reach of the loaded tiles, or null when none found. */
+  station: Station | null;
   /** False when the map view did not hold all the data for the plot (zoomed out or off screen). */
   complete: boolean;
+}
+
+export interface Station {
+  name: string | null;
+  /** From the station to the plot boundary (0 when on the plot), m. */
+  distanceM: number;
 }
 
 export interface SiteBuilding {
@@ -84,6 +92,7 @@ const FRONTAGE_MAX_ANGLE = (35 * Math.PI) / 180;
 const ROAD_INSIDE_DEPTH_M = 2; // a road counts as inside once its centre line is this far in
 const MIN_ZOOM = 14; // the tiles' own maximum zoom; below it buildings are generalised away
 const PRECISION = 2;
+const STATION_SUBCLASSES: Record<string, true> = { station: true, halt: true, subway: true, light_rail: true, monorail: true };
 
 export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   const { frame, pts, controls } = localPlot(plot);
@@ -218,7 +227,19 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     roadsInside.push(ref);
   }
 
-  return { onPlot, partsOnPlot, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), complete };
+  // Mass-transit stations (BTS / MRT / Airport Rail Link) are railway POIs.
+  let station: Station | null = null;
+  const closed = [...ring, ring[0]];
+  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'poi' })) {
+    if (f.properties.class !== 'railway' || !STATION_SUBCLASSES[String(f.properties.subclass)] || f.geometry.type !== 'Point') continue;
+    const p = toLocal(frame, f.geometry.coordinates as LngLat);
+    const d = pointInRing(p, ring) ? 0 : polylineDist(p, closed);
+    if (!station || d < station.distanceM) {
+      station = { name: (f.properties['name:en'] ?? f.properties.name_en ?? f.properties.name ?? null) as string | null, distanceM: d };
+    }
+  }
+
+  return { onPlot, partsOnPlot, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), station, complete };
 }
 
 /** Fronts where there are roads; the edge facing most directly away from the main front is the rear. */
