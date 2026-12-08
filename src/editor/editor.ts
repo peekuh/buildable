@@ -744,7 +744,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   const canvas = map.getCanvas();
 
   function setCursor() {
-    let c = '';
+    // A crosshair whenever nothing more specific applies: a click drops a corner, a drag pans.
+    let c = 'crosshair';
     if (drag) c = drag.kind === 'body' ? 'grabbing' : 'move';
     else if (drawing) c = rejection ? 'not-allowed' : closing ? 'pointer' : 'crosshair';
     else if (hover) c = hover.kind === 'body' ? 'grab' : hover.kind === 'edge' || hover.kind === 'edge-kind' ? 'pointer' : 'move';
@@ -826,6 +827,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   };
 
   const onClick = (e: MapMouseEvent) => {
+    // With no plot, a click (not a drag, which pans) starts one at that point.
+    if (!drawing && !plot && e.originalEvent.button === 0) editor.startDrawing();
     if (!drawing) return;
     evaluateDrawing(pointOf(e), lngLatOf(e));
     if (closing) finishDrawing();
@@ -925,6 +928,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   const onPan = () => plot && !drawing && placePopup(plot);
   map.on('move', onPan);
   canvas.addEventListener('mouseleave', onLeave);
+  setCursor();
   window.addEventListener('keydown', onKey);
 
   // ------------------------------------------------------------------ public API

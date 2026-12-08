@@ -23,8 +23,8 @@ export interface SiteAnalysis {
   crossing: SiteBuilding[];
   /** Per plot edge: the road running along it, if any. */
   frontage: (Frontage | null)[];
-  /** Roads whose centre line runs through the plot, with the pieces of centre line that do. */
-  roadsInside: RoadInside[];
+  /** Roads whose carriageway the plot reaches onto (centre line plus half the road's width). */
+  roadsInside: RoadOverlap[];
   /** Edge kinds that follow from the roads (fronts on roads), or null when no edge has a road. */
   suggestedKinds: EdgeKind[] | null;
   /** The nearest mass-transit station within reach of the loaded tiles, or null when none found. */
@@ -59,8 +59,12 @@ export interface RoadRef {
   roadClass: string;
 }
 
-export interface RoadInside extends RoadRef {
-  /** Centre-line pieces (WGS84) of this road that run into the plot, to point at on the map. */
+export interface RoadOverlap extends RoadRef {
+  /** How far the road reaches into the plot, m. */
+  overlapM: number;
+  /** Road width used: the one entered on the plot edge along it, else the estimate for its class. */
+  widthM: number;
+  /** Centre-line pieces (WGS84) of this road beside and inside the plot, to point at on the map. */
   lines: LngLat[][];
 }
 
@@ -99,8 +103,8 @@ const CROSSING_MIN_SHARE = 0.05;
 const CROSSING_MIN_M2 = 2;
 const FRONTAGE_MAX_M = 30; // edge to road centre line
 const FRONTAGE_MAX_ANGLE = (35 * Math.PI) / 180;
-const ROAD_INSIDE_DEPTH_M = 2; // a road counts as inside once its centre line is this far in
-const ROAD_GLOW_MARGIN_M = 25; // a road through the plot is highlighted this far beyond it
+const ROAD_OVERLAP_MIN_M = 1; // road widths are estimates: tolerate the plot touching the kerb
+const ROAD_GLOW_MARGIN_M = 25; // a road onto the plot is highlighted this far beyond it
 const MIN_ZOOM = 14; // the tiles' own maximum zoom; below it buildings are generalised away
 const PRECISION = 2;
 const STATION_SUBCLASSES: Record<string, true> = { station: true, halt: true, subway: true, light_rail: true, monorail: true };
@@ -208,6 +212,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   // Frontage: for each edge, the nearest road roughly parallel to it on its outer side.
   const ccw = ringArea(ring) > 0;
   const n = pts.length;
+  const frontRoads: ((typeof roads)[number] | null)[] = [];
   const frontage = pts.map((a, i): Frontage | null => {
     const b = pts[(i + 1) % n];
     const c = controls[i] ?? null;
@@ -237,23 +242,29 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
         best = { d, road };
       }
     }
+    frontRoads[i] = best?.road ?? null;
     if (!best) return null;
     const roadClass = best.road.ref.roadClass;
     return { roadClass, name: nameOf(best.road.line, roadClass), distanceM: best.d, estimatedWidthM: ROAD_WIDTH_M[roadClass] };
   });
 
-  // Roads through the plot: any centre-line point more than a couple of metres inside.
-  const roadsInside: RoadInside[] = [];
-  const byKey = new Map<string, RoadInside>();
+  // Roads the plot reaches onto: the carriageway is the centre line plus half the road's width
+  // each side, using the width the user entered on the edge along it when there is one.
+  const roadsInside: RoadOverlap[] = [];
+  const seen = new Map<string, RoadOverlap>();
   for (const road of roads) {
-    if (!runsInside(road.line, ring)) continue;
-    const name = nameOf(road.line, road.ref.roadClass);
-    const key = `${road.ref.roadClass}|${name}`;
-    let entry = byKey.get(key);
-    if (!entry) {
-      entry = { roadClass: road.ref.roadClass, name, lines: [] };
-      byKey.set(key, entry);
-      roadsInside.push(entry);
+    const entered = frontRoads.flatMap((r, i) => (r === road && plot.edgeRoadWidths[i] != null ? [plot.edgeRoadWidths[i]!] : []));
+    const widthM = entered.length ? Math.max(...entered) : ROAD_WIDTH_M[road.ref.roadClass];
+    const overlapM = roadOverlap(road.line, ring, widthM / 2);
+    if (overlapM < ROAD_OVERLAP_MIN_M) continue;
+    const ref: RoadOverlap = { roadClass: road.ref.roadClass, name: nameOf(road.line, road.ref.roadClass), overlapM, widthM, lines: [] };
+    const key = `${ref.roadClass}|${ref.name}`;
+    const prev = seen.get(key);
+    const entry = prev ?? ref;
+    if (prev) prev.overlapM = Math.max(prev.overlapM, overlapM);
+    else {
+      seen.set(key, ref);
+      roadsInside.push(ref);
     }
     // Tiles carry long stretches of road; point at the part beside and inside the plot.
     const m = ROAD_GLOW_MARGIN_M;
@@ -364,15 +375,23 @@ function pointInRing(p: Vec, ring: Vec[]): boolean {
   return inside;
 }
 
-function runsInside(line: Vec[], ring: Vec[]): boolean {
+/**
+ * How far a road's carriageway (its centre line widened by `halfWidth` each side) reaches into
+ * the plot, m; 0 when it stays outside.
+ */
+function roadOverlap(line: Vec[], ring: Vec[], halfWidth: number): number {
+  const closed = [...ring, ring[0]];
+  let deepest = 0;
   for (let k = 0; k < line.length - 1; k++) {
     const a = line[k];
     const b = line[k + 1];
     const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
     for (let s = 0; s <= steps; s++) {
       const p: Vec = [a[0] + ((b[0] - a[0]) * s) / steps, a[1] + ((b[1] - a[1]) * s) / steps];
-      if (pointInRing(p, ring) && polylineDist(p, [...ring, ring[0]]) > ROAD_INSIDE_DEPTH_M) return true;
+      const d = polylineDist(p, closed);
+      const depth = pointInRing(p, ring) ? halfWidth + d : halfWidth - d;
+      if (depth > deepest) deepest = depth;
     }
   }
-  return false;
+  return deepest;
 }

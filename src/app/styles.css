@@ -1060,3 +1060,160 @@ ul {
 .empty-note.is-error {
   color: var(--danger);
 }
+
+.cut-toggle {
+  --cut: #f06a1d;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--cut) 35%, white);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cut) 7%, white);
+  color: color-mix(in srgb, var(--cut) 70%, black);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cut-toggle:hover,
+.cut-toggle:focus-visible,
+.cut-toggle.is-on {
+  border-color: var(--cut);
+  background: color-mix(in srgb, var(--cut) 16%, white);
+}
+
+.cut-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--cut);
+}
+
+.cut-none {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.schedule {
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.schedule summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.schedule table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule th,
+.schedule td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+.schedule th:nth-child(2),
+.schedule td:nth-child(2),
+.schedule th:first-child,
+.schedule td:first-child {
+  text-align: left;
+}
+
+.schedule th {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.schedule tfoot td {
+  font-weight: 600;
+  border-bottom: 0;
+}
+
+.schedule-sub {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.shortcut-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.badge.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.problems {
+  border-color: #f3b4ae;
+  background: var(--danger-soft);
+}
+
+.problem-list {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.problem-list strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold summary h2::before {
+  content: '▸ ';
+  color: var(--muted);
+}
+
+.fold[open] summary h2::before {
+  content: '▾ ';
+}
+
+.fold-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.passed {
+  padding: 0 10px 10px;
+  font-size: 12px;
+}
+
+.passed summary {
+  cursor: pointer;
+  color: #17663a;
+  font-weight: 600;
+}
+
+.passed .checklist {
+  border-top: 0;
+  padding: 8px 0 0;
+}

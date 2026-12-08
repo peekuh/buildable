@@ -41,6 +41,7 @@ const VEIL_LAYER_ID = 'basemap-veil';
 /** Default: the street map flat, without 3D buildings. Street: with them. Satellite: imagery. */
 type Basemap = 'default' | 'street' | 'satellite';
 const BUILDINGS_3D_LAYER_ID = 'building-3d';
+const BUILDINGS_2D_LAYER_ID = 'building';
 type MapStatus = 'loading' | 'ready' | 'error';
 
 interface MapViewProps {
@@ -56,6 +57,9 @@ function applyBasemap(map: MapLibreMap, basemap: Basemap) {
   if (map.getLayer(BUILDINGS_3D_LAYER_ID)) {
     map.setLayoutProperty(BUILDINGS_3D_LAYER_ID, 'visibility', basemap === 'street' ? 'visible' : 'none');
   }
+  // The style's flat footprints stop at zoom 14, where the 3D layer takes over; with no 3D layer
+  // (Default view) they must stay on at every zoom, or buildings vanish once zoomed in.
+  if (map.getLayer(BUILDINGS_2D_LAYER_ID)) map.setLayerZoomRange(BUILDINGS_2D_LAYER_ID, 13, basemap === 'default' ? 24 : 14);
 }
 
 function applyMapOpacity(map: MapLibreMap, percent: number) {
