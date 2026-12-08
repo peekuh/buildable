@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { EditorState, PlotEditor } from '../editor';
 import { type SiteAnalysis, roadClassName } from '../site/analyze';
+import type { WarningKey } from '../site/layers';
 import { formatSquareMetres } from './format';
 
 interface SitePanelProps {
@@ -9,10 +10,23 @@ interface SitePanelProps {
   site: SiteAnalysis | null;
   kept: ReadonlySet<number>;
   onToggleKeep(id: number): void;
+  /** Hovering a warning makes its building or road glow brighter on the map. */
+  onFocusWarning(key: WarningKey | null): void;
+  /** Clicking a warning frames its building or road on the map. */
+  onShowWarning(key: WarningKey): void;
 }
 
 /** What the plot sits on and next to: roads it fronts, buildings on it, and boundary conflicts. */
-export function SitePanel({ editor, state, site, kept, onToggleKeep }: SitePanelProps) {
+export function SitePanel({ editor, state, site, kept, onToggleKeep, onFocusWarning, onShowWarning }: SitePanelProps) {
+  const warningProps = (key: WarningKey) => ({
+    type: 'button' as const,
+    className: 'issue-link',
+    onMouseEnter: () => onFocusWarning(key),
+    onMouseLeave: () => onFocusWarning(null),
+    onFocus: () => onFocusWarning(key),
+    onBlur: () => onFocusWarning(null),
+    onClick: () => onShowWarning(key),
+  });
   const plot = state.plot?.closed ? state.plot : null;
   return (
     <section className="card" aria-labelledby="site-heading">
@@ -32,13 +46,17 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep }: SitePanel
             <ul className="issues" aria-label="Boundary conflicts">
               {site.crossing.length > 0 && (
                 <li>
-                  The boundary cuts through {site.crossing.length === 1 ? 'a building' : `${site.crossing.length} buildings`} (red on the
-                  map). Move the boundary to the wall, or take in the whole building.
+                  <button {...warningProps('crossing')}>
+                    The boundary cuts through {site.crossing.length === 1 ? 'a building' : `${site.crossing.length} buildings`}{' '}
+                    (glowing on the map). Move the boundary to the wall, or take in the whole building.
+                  </button>
                 </li>
               )}
-              {site.roadsInside.map((r) => (
+              {site.roadsInside.map((r, i) => (
                 <li key={`${r.roadClass}-${r.name}`}>
-                  The plot runs onto {r.name ?? 'a road'} ({roadClassName(r.roadClass)}).
+                  <button {...warningProps(`road:${i}`)}>
+                    The plot runs onto {r.name ?? 'a road'} ({roadClassName(r.roadClass)}).
+                  </button>
                 </li>
               ))}
             </ul>

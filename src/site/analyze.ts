@@ -1,4 +1,4 @@
-import { FillRule, areaD, intersectD, unionD, type PathD } from 'clipper2-ts';
+import { FillRule, areaD, intersectD, rectClipLinesD, unionD, type PathD } from 'clipper2-ts';
 import type { Feature } from 'geojson';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EdgeKind, LngLat, Plot } from '../editor';
@@ -23,8 +23,8 @@ export interface SiteAnalysis {
   crossing: SiteBuilding[];
   /** Per plot edge: the road running along it, if any. */
   frontage: (Frontage | null)[];
-  /** Roads whose centre line runs through the plot. */
-  roadsInside: RoadRef[];
+  /** Roads whose centre line runs through the plot, with the pieces of centre line that do. */
+  roadsInside: RoadInside[];
   /** Edge kinds that follow from the roads (fronts on roads), or null when no edge has a road. */
   suggestedKinds: EdgeKind[] | null;
   /** The nearest mass-transit station within reach of the loaded tiles, or null when none found. */
@@ -47,11 +47,21 @@ export interface SiteBuilding {
   /** Share of the footprint inside the plot, 0–1. */
   insideShare: number;
   heightM: number;
+  /**
+   * True when this footprint is the whole mapped building. OSM complexes share one id across many
+   * parts, so anything styled by id (the basemap's buildings) would reach every part.
+   */
+  whole: boolean;
 }
 
 export interface RoadRef {
   name: string | null;
   roadClass: string;
+}
+
+export interface RoadInside extends RoadRef {
+  /** Centre-line pieces (WGS84) of this road that run into the plot, to point at on the map. */
+  lines: LngLat[][];
 }
 
 export interface Frontage extends RoadRef {
@@ -90,6 +100,7 @@ const CROSSING_MIN_M2 = 2;
 const FRONTAGE_MAX_M = 30; // edge to road centre line
 const FRONTAGE_MAX_ANGLE = (35 * Math.PI) / 180;
 const ROAD_INSIDE_DEPTH_M = 2; // a road counts as inside once its centre line is this far in
+const ROAD_GLOW_MARGIN_M = 25; // a road through the plot is highlighted this far beyond it
 const MIN_ZOOM = 14; // the tiles' own maximum zoom; below it buildings are generalised away
 const PRECISION = 2;
 const STATION_SUBCLASSES: Record<string, true> = { station: true, halt: true, subway: true, light_rail: true, monorail: true };
@@ -107,19 +118,23 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   const complete = map.getZoom() >= MIN_ZOOM && corners.every((c) => view.contains(c));
 
   // ---------------------------------------------------------------- buildings
-  const pieces = new Map<number, { paths: PathD[]; height: number }>();
+  const pieces = new Map<number, { paths: PathD[]; heights: number[] }>();
   for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'building' })) {
     if (typeof f.id !== 'number') continue;
     const paths = polygonRings(f, frame);
     if (!paths.length || !near(bounds(paths.flat().map((p) => [p.x, p.y])), 1)) continue;
-    const entry = pieces.get(f.id) ?? { paths: [], height: Number(f.properties.render_height) || 0 };
-    entry.paths.push(...paths);
+    const entry = pieces.get(f.id) ?? { paths: [], heights: [] };
+    const h = Number(f.properties.render_height) || 0;
+    for (const p of paths) {
+      entry.paths.push(p);
+      entry.heights.push(h);
+    }
     pieces.set(f.id, entry);
   }
   const onPlot: SiteBuilding[] = [];
   const partsOnPlot: SiteBuilding[] = [];
   const crossing: SiteBuilding[] = [];
-  for (const [id, { paths, height }] of pieces) {
+  for (const [id, { paths, heights }] of pieces) {
     // A building spanning several tiles arrives in pieces (and repeated): merge them.
     const footprint = unionD(paths, FillRule.NonZero, PRECISION);
     const area = Math.abs(footprint.reduce((s, p) => s + areaD(p), 0));
@@ -128,17 +143,29 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     const inside = insideOf(footprint);
     if (inside <= 0) continue;
     const toRing = (p: PathD) => p.map((q) => toLngLat(frame, [q.x, q.y]));
+    const parts = footprint.filter((p) => areaD(p) > 0);
+    const whole = parts.length === 1;
+    // Parts of one complex can differ in height: take the tallest piece that lies in the part.
+    const heightOf = (part: PathD) => {
+      const ring = part.map((q): Vec => [q.x, q.y]);
+      let h = 0;
+      paths.forEach((p, k) => {
+        // A piece's own corners lie on the merged outline; its average point lies inside it.
+        const c: Vec = [p.reduce((s, q) => s + q.x, 0) / p.length, p.reduce((s, q) => s + q.y, 0) / p.length];
+        if (p.length && pointInRing(c, ring)) h = Math.max(h, heights[k]);
+      });
+      return h || Math.max(...heights);
+    };
     if (inside / area >= ON_PLOT_SHARE) {
-      const rings = footprint.filter((p) => areaD(p) > 0).map(toRing);
-      onPlot.push({ id, rings, areaM2: area, insideShare: inside / area, heightM: height });
+      onPlot.push({ id, rings: parts.map(toRing), areaM2: area, insideShare: inside / area, heightM: Math.max(...heights), whole: true });
       continue;
     }
     // Mostly outside: judge each separate part (outer ring) on its own.
-    for (const part of footprint.filter((p) => areaD(p) > 0)) {
+    for (const part of parts) {
       const partArea = areaD(part);
       const partInside = insideOf([part]);
       const share = partInside / partArea;
-      const building = { id, rings: [toRing(part)], areaM2: partArea, insideShare: share, heightM: height };
+      const building = { id, rings: [toRing(part)], areaM2: partArea, insideShare: share, heightM: heightOf(part), whole };
       if (share >= ON_PLOT_SHARE) partsOnPlot.push(building);
       else if (share > CROSSING_MIN_SHARE && partInside > CROSSING_MIN_M2) crossing.push(building);
     }
@@ -216,15 +243,26 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   });
 
   // Roads through the plot: any centre-line point more than a couple of metres inside.
-  const roadsInside: RoadRef[] = [];
-  const seen = new Set<string>();
+  const roadsInside: RoadInside[] = [];
+  const byKey = new Map<string, RoadInside>();
   for (const road of roads) {
     if (!runsInside(road.line, ring)) continue;
-    const ref = { roadClass: road.ref.roadClass, name: nameOf(road.line, road.ref.roadClass) };
-    const key = `${ref.roadClass}|${ref.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    roadsInside.push(ref);
+    const name = nameOf(road.line, road.ref.roadClass);
+    const key = `${road.ref.roadClass}|${name}`;
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = { roadClass: road.ref.roadClass, name, lines: [] };
+      byKey.set(key, entry);
+      roadsInside.push(entry);
+    }
+    // Tiles carry long stretches of road; point at the part beside and inside the plot.
+    const m = ROAD_GLOW_MARGIN_M;
+    const clipped = rectClipLinesD(
+      { left: box.minX - m, top: box.minY - m, right: box.maxX + m, bottom: box.maxY + m },
+      road.line.map(([x, y]) => ({ x, y })),
+      PRECISION,
+    );
+    for (const piece of clipped) entry.lines.push(piece.map((q) => toLngLat(frame, [q.x, q.y])));
   }
 
   // Mass-transit stations (BTS / MRT / Airport Rail Link) are railway POIs.

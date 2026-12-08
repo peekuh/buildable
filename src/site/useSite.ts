@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Map as MapLibreMap } from 'maplibre-gl';
+import { LngLatBounds, type Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, Plot, PlotEditor } from '../editor';
 import { type SiteAnalysis, analyzeSite } from './analyze';
-import { type SiteLayers, createSiteLayers } from './layers';
+import { type SiteLayers, type WarningKey, createSiteLayers } from './layers';
 
 const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
 
@@ -14,6 +14,7 @@ const SETTLE_MS = 250; // wait for edits to pause before reading the surrounding
 export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState) {
   const [site, setSite] = useState<SiteAnalysis | null>(null);
   const [kept, setKept] = useState<ReadonlySet<number>>(new Set());
+  const [focus, setFocus] = useState<WarningKey | null>(null);
   const layersRef = useRef<SiteLayers | null>(null);
   const plotRef = useRef<Plot | null>(null);
 
@@ -58,8 +59,8 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   }, [map, run]);
 
   useEffect(() => {
-    layersRef.current?.update(site, kept);
-  }, [site, kept]);
+    layersRef.current?.update(site, kept, focus);
+  }, [site, kept, focus]);
 
   const toggleKeep = useCallback((id: number) => {
     setKept((prev) => {
@@ -70,5 +71,19 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     });
   }, []);
 
-  return { site, kept, toggleKeep };
+  /** Frame a warning's building or road, keeping the user's tilt and rotation, then the plot too. */
+  const showWarning = useCallback(
+    (key: WarningKey) => {
+      if (!map || !site) return;
+      const bounds = new LngLatBounds();
+      if (key === 'crossing') for (const b of site.crossing) for (const r of b.rings) for (const p of r) bounds.extend(p);
+      else for (const line of site.roadsInside[Number(key.slice(5))]?.lines ?? []) for (const p of line) bounds.extend(p);
+      for (const v of plotRef.current?.vertices ?? []) bounds.extend(v);
+      if (bounds.isEmpty()) return;
+      map.fitBounds(bounds, { padding: 90, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700, maxZoom: 19 });
+    },
+    [map, site],
+  );
+
+  return { site, kept, toggleKeep, focus, setFocus, showWarning };
 }

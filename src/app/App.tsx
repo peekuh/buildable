@@ -31,7 +31,7 @@ export function App() {
     setMap(next);
   }, []);
 
-  const { site, kept, toggleKeep } = useSite(map, editor, editorState);
+  const { site, kept, toggleKeep, setFocus, showWarning } = useSite(map, editor, editorState);
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
   const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
@@ -59,7 +59,15 @@ export function App() {
 
         <SearchBox onPick={handlePlacePick} />
         <PlotPanel editor={editor} state={editorState} />
-        <SitePanel editor={editor} state={editorState} site={site} kept={kept} onToggleKeep={toggleKeep} />
+        <SitePanel
+          editor={editor}
+          state={editorState}
+          site={site}
+          kept={kept}
+          onToggleKeep={toggleKeep}
+          onFocusWarning={setFocus}
+          onShowWarning={showWarning}
+        />
         <footer className="panel-footer">
           <span>Basemap © OpenFreeMap · data © OpenStreetMap contributors</span>
         </footer>
