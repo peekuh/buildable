@@ -47,6 +47,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   const stationFound = site?.station && site.station.distanceM <= STATION_RADIUS_M ? site.station : null;
   const nearStation = choices.station === 'auto' ? !!stationFound : choices.station === 'yes';
   const [result, setResult] = useState<Result | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   // The request in flight, and the newest one waiting for it to finish.
   const flightRef = useRef<{ seq: number; origin: LngLat } | null>(null);
@@ -62,14 +63,29 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   useEffect(() => {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     workerRef.current = worker;
-    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-      const flight = flightRef.current;
-      if (!flight || flight.seq !== e.data.seq) return;
+    // Whatever happened to the request in flight, move on to the newest one waiting.
+    const next = () => {
       flightRef.current = null;
-      setResult({ evaluation: e.data.evaluation, origin: flight.origin, ms: e.data.ms });
       const queued = queuedRef.current;
       queuedRef.current = null;
       if (queued) send(queued);
+    };
+    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      const flight = flightRef.current;
+      if (!flight || flight.seq !== e.data.seq) return;
+      if ('error' in e.data) {
+        setResult(null);
+        setError(e.data.error);
+      } else {
+        setResult({ evaluation: e.data.evaluation, origin: flight.origin, ms: e.data.ms });
+        setError(null);
+      }
+      next();
+    };
+    worker.onerror = (e) => {
+      setResult(null);
+      setError(e.message || 'The rules worker stopped.');
+      next();
     };
     return () => {
       worker.terminate();
@@ -83,6 +99,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
       queuedRef.current = null;
       flightRef.current = null;
       setResult(null);
+      setError(null);
       return;
     }
     const { frame, pts, controls } = localPlot(plot);
@@ -131,5 +148,5 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
     );
   }, [layerReady, result, choices.design, choices.showEnvelope, choices.type]);
 
-  return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, nearStation, stationFound };
+  return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot, nearStation, stationFound };
 }

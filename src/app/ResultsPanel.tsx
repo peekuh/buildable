@@ -11,6 +11,8 @@ interface Props {
   stationFound: Station | null;
   nearStation: boolean;
   computeMs: number;
+  error: string | null;
+  hasPlot: boolean;
 }
 
 const SHORT: Record<SourceId, string> = { plan: 'Plan 2556', mr33: 'MR33', mr55: 'MR55', mr7: 'MR7', eia: 'EIA' };
@@ -28,7 +30,7 @@ function Cites({ cite }: { cite: Cite[] }) {
   );
 }
 
-export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs }: Props) {
+export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot }: Props) {
   return (
     <aside className="results" aria-label="Rules and designs">
       <section className="card" aria-labelledby="building-heading">
@@ -75,7 +77,13 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
 
       {!evaluation ? (
         <section className="card">
-          <p className="empty-note">Draw a plot to see the rules that apply and the designs that fit.</p>
+          <p className={error ? 'empty-note is-error' : 'empty-note'}>
+            {error
+              ? `Couldn't work out the designs for this plot: ${error}`
+              : hasPlot
+                ? 'Working out the rules and designs…'
+                : 'Draw a plot to see the rules that apply and the designs that fit.'}
+          </p>
         </section>
       ) : (
         <>

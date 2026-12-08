@@ -34,7 +34,7 @@ export function App() {
   const { site, kept, toggleKeep } = useSite(map, editor, editorState);
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
-  const { evaluation, computeMs, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
+  const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
 
   const handleEditorReady = useCallback((next: PlotEditor | null) => {
     setEditor(next);
@@ -78,6 +78,8 @@ export function App() {
         stationFound={stationFound}
         nearStation={nearStation}
         computeMs={computeMs}
+        error={error}
+        hasPlot={hasPlot}
       />
     </div>
   );
