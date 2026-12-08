@@ -5,6 +5,7 @@ import { type SiteAnalysis, analyzeSite } from './analyze';
 import { type SiteLayers, type WarningKey, createSiteLayers } from './layers';
 
 const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
+const ALERTS_KEY = 'buildable-map-alerts';
 
 /**
  * Keeps a site analysis for the current plot: re-reads the surroundings when the plot settles or
@@ -15,8 +16,10 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   const [site, setSite] = useState<SiteAnalysis | null>(null);
   const [kept, setKept] = useState<ReadonlySet<number>>(new Set());
   const [focus, setFocus] = useState<WarningKey | null>(null);
+  const [alerts, setAlerts] = useState(() => localStorage.getItem(ALERTS_KEY) !== 'off');
   const layersRef = useRef<SiteLayers | null>(null);
   const plotRef = useRef<Plot | null>(null);
+  const alertsRef = useRef(alerts);
 
   const plot = state.mode === 'editing' && state.plot?.closed && state.issues.length === 0 ? state.plot : null;
   plotRef.current = plot;
@@ -34,6 +37,7 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     if (!map || !editor) return;
     const layers = createSiteLayers(map);
     layersRef.current = layers;
+    layers.setAlerts(alertsRef.current);
     return () => {
       layers.destroy();
       layersRef.current = null;
@@ -62,6 +66,12 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     layersRef.current?.update(site, kept, focus);
   }, [site, kept, focus]);
 
+  useEffect(() => {
+    alertsRef.current = alerts;
+    localStorage.setItem(ALERTS_KEY, alerts ? 'on' : 'off');
+    layersRef.current?.setAlerts(alerts);
+  }, [alerts]);
+
   const toggleKeep = useCallback((id: number) => {
     setKept((prev) => {
       const next = new Set(prev);
@@ -76,8 +86,9 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     (key: WarningKey) => {
       if (!map || !site) return;
       const bounds = new LngLatBounds();
-      if (key === 'crossing') for (const b of site.crossing) for (const r of b.rings) for (const p of r) bounds.extend(p);
-      else for (const line of site.roadsInside[Number(key.slice(5))]?.lines ?? []) for (const p of line) bounds.extend(p);
+      if (key === 'crossing' || key === 'boundary') for (const b of site.crossing) for (const r of b.rings) for (const p of r) bounds.extend(p);
+      const roads = key === 'boundary' ? site.roadsInside : key.startsWith('road:') ? [site.roadsInside[Number(key.slice(5))]] : [];
+      for (const road of roads) for (const line of road?.lines ?? []) for (const p of line) bounds.extend(p);
       for (const v of plotRef.current?.vertices ?? []) bounds.extend(v);
       if (bounds.isEmpty()) return;
       map.fitBounds(bounds, { padding: 90, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700, maxZoom: 19 });
@@ -85,5 +96,5 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     [map, site],
   );
 
-  return { site, kept, toggleKeep, focus, setFocus, showWarning };
+  return { site, kept, toggleKeep, focus, setFocus, showWarning, alerts, setAlerts };
 }

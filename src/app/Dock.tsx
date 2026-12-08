@@ -10,6 +10,8 @@ interface DockProps {
   type: BuildingTypeId | null;
   onType(type: BuildingTypeId): void;
   onPlace(lngLat: [number, number]): void;
+  alerts: boolean;
+  onAlerts(on: boolean): void;
 }
 
 const TOOLS: { id: DrawTool; label: string; key: string; icon: ReactNode }[] = [
@@ -18,7 +20,7 @@ const TOOLS: { id: DrawTool; label: string; key: string; icon: ReactNode }[] = [
 ];
 
 /** A floating dock at the bottom of the map, as in Figma: drawing tool, place search, building type. */
-export function Dock({ editor, state, type, onType, onPlace }: DockProps) {
+export function Dock({ editor, state, type, onType, onPlace, alerts, onAlerts }: DockProps) {
   return (
     <div className="dock" role="toolbar" aria-label="Tools">
       <ToolSwitcher tool={state.tool} onTool={(t) => editor?.setTool(t)} />
@@ -26,7 +28,34 @@ export function Dock({ editor, state, type, onType, onPlace }: DockProps) {
       <SearchBox onPick={onPlace} />
       <span className="dock-divider" />
       <TypePicker type={type} onType={onType} />
+      <span className="dock-divider" />
+      <AlertsToggle on={alerts} onChange={onAlerts} />
     </div>
+  );
+}
+
+/** Turns the in-map conflict marks on and off (A); the rules panel still lists them. */
+function AlertsToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'a' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      onChange(!on);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [on, onChange]);
+  const label = on ? 'Hide map alerts (A)' : 'Show map alerts (A)';
+  return (
+    <button type="button" className={on ? 'dock-tool is-active' : 'dock-tool'} aria-pressed={on} aria-label={label} title={label} onClick={() => onChange(!on)}>
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M10 3.5 17.5 16h-15z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M10 8.5v3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="10" cy="14" r="0.9" fill="currentColor" />
+        {!on && <path d="M3.5 3.5 16.5 16.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
+      </svg>
+    </button>
   );
 }
 

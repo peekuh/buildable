@@ -36,7 +36,7 @@ export function App() {
     setMap(next);
   }, []);
 
-  const { site, kept, toggleKeep, setFocus, showWarning } = useSite(map, editor, editorState);
+  const { site, kept, toggleKeep, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState);
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
   const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
@@ -98,6 +98,8 @@ export function App() {
             type={choices.type}
             onType={(type) => changeChoices({ type, towerPlateM2: null })}
             onPlace={handlePlacePick}
+            alerts={alerts}
+            onAlerts={setAlerts}
           />,
           map.getContainer(),
         )}

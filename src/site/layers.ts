@@ -7,38 +7,30 @@ const BASEMAP_BUILDING_LAYERS = ['building', 'building-3d'];
 const BASEMAP_3D = 'building-3d';
 const SOURCE = 'site-buildings';
 const WARN_SOURCE = 'site-warnings';
-const LAYERS = [
-  'site-demolished',
-  'site-kept',
-  'warn-fill',
-  'warn-halo',
-  'warn-glow',
-  'warn-core',
-  'warn-crown',
-];
+const WARN_LAYERS = ['warn-fill', 'warn-glow', 'warn-core'];
+const LAYERS = ['site-demolished', 'site-kept', ...WARN_LAYERS];
 // Below the plot editor's layers, so the plot and its handles stay on top.
 const BELOW = 'plot-fill';
 
 const WARN = '#ef4423';
-const WARN_HOT = '#ff7a1a';
 const WARN_DEEP = '#b42318';
-const PULSE_MS = 1600;
-const CROWN_GAP_M = 0.6; // the glowing crown floats this far above the roof, clear of z-fighting
-const CROWN_DEPTH_M = 1.5;
-const CROWN_MIN_PITCH = 20; // from straight above a crown would just cover the footprint's own glow
+const WARN_3D = '#f2b8ab'; // cut buildings in the 3D basemap: a tint, not a highlight
 
-/** A warning the map can point at; `key` matches the panel's list items. */
-export type WarningKey = 'crossing' | `road:${number}`;
+/** A warning the map can point at: every boundary conflict, the cut buildings, or one road. */
+export type WarningKey = 'boundary' | 'crossing' | `road:${number}`;
 
 export interface SiteLayers {
   update(site: SiteAnalysis | null, kept: ReadonlySet<number>, focus: WarningKey | null): void;
+  /** Show or hide the in-map alerts (demolished and kept outlines stay). */
+  setAlerts(on: boolean): void;
   destroy(): void;
 }
 
 /**
- * Draws what the site analysis found, removes demolished buildings from the basemap, and makes
- * each boundary conflict glow where it is: a pulsing halo along the cut building's outline or the
- * road's centre line, the building itself tinted in 3D with a glowing crown above its roof.
+ * Draws what the site analysis found, removes demolished buildings from the basemap, and marks
+ * each boundary conflict where it is: a thin line with a soft edge along the cut building's
+ * outline or the road's centre line, and the building tinted in 3D. Hovering a warning in the
+ * panel strengthens its marks.
  */
 export function createSiteLayers(map: MapLibreMap): SiteLayers {
   const original = new Map<string, FilterSpecification | undefined>();
@@ -81,19 +73,7 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
       type: 'fill',
       source: WARN_SOURCE,
       filter: ['==', ['get', 'part'], 'footprint'],
-      paint: { 'fill-color': WARN, 'fill-opacity': 0.2 },
-    },
-    before,
-  );
-  // A soft glow is three strokes of the same line: wide and very blurred, medium, and a sharp core.
-  map.addLayer(
-    {
-      id: 'warn-halo',
-      type: 'line',
-      source: WARN_SOURCE,
-      filter: lines,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': WARN_HOT, 'line-width': ['case', focused, 44, 30], 'line-blur': ['case', focused, 26, 18], 'line-opacity': 0.3 },
+      paint: { 'fill-color': WARN, 'fill-opacity': ['case', focused, 0.2, 0.08] },
     },
     before,
   );
@@ -104,79 +84,28 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
       source: WARN_SOURCE,
       filter: lines,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': WARN, 'line-width': ['case', focused, 18, 12], 'line-blur': 6, 'line-opacity': 0.5 },
+      paint: { 'line-color': WARN, 'line-width': ['case', focused, 12, 6], 'line-blur': 4, 'line-opacity': ['case', focused, 0.45, 0.22] },
     },
     before,
   );
-  map.addLayer(
-    {
-      id: 'warn-core',
-      type: 'line',
-      source: WARN_SOURCE,
-      filter: lines,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': WARN_DEEP, 'line-width': ['case', focused, 4, 2.5] },
-    },
-  );
-  // In 3D the outline sits under the building; a crown floating over the roof marks it from afar.
   map.addLayer({
-    id: 'warn-crown',
-    type: 'fill-extrusion',
+    id: 'warn-core',
+    type: 'line',
     source: WARN_SOURCE,
-    filter: ['==', ['get', 'part'], 'crown'],
-    paint: {
-      'fill-extrusion-color': WARN_HOT,
-      'fill-extrusion-base': ['get', 'base'],
-      'fill-extrusion-height': ['get', 'top'],
-      'fill-extrusion-opacity': 0.7,
-    },
+    filter: lines,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': WARN_DEEP, 'line-width': ['case', focused, 3, 1.5], 'line-opacity': 0.9 },
   });
   // The core line stays above the plot fill so a road under the plot reads clearly.
   if (map.getLayer('plot-edges')) map.moveLayer('warn-core', 'plot-edges');
 
-  // ------------------------------------------------------------------ pulse
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let frame = 0;
-  let pulsing = false;
-  const setPulse = (s: number) => {
-    // s runs 0..1; the glow breathes rather than blinks.
-    map.setPaintProperty('warn-halo', 'line-opacity', 0.18 + 0.32 * s);
-    map.setPaintProperty('warn-glow', 'line-opacity', 0.35 + 0.4 * s);
-    map.setPaintProperty('warn-fill', 'fill-opacity', 0.12 + 0.16 * s);
-    map.setPaintProperty('warn-crown', 'fill-extrusion-opacity', 0.35 + 0.45 * s);
+  let alerts = true;
+  let crossingIds: number[] = [];
+  const tint3d = () => {
+    if (!map.getLayer(BASEMAP_3D) || original3dColor === undefined) return;
+    const ids = alerts ? crossingIds : [];
+    map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', ids.length ? ['case', ['in', ['id'], ['literal', ids]], WARN_3D, original3dColor] : original3dColor);
   };
-  const tick = (t: number) => {
-    frame = 0;
-    if (!pulsing) return;
-    setPulse(0.5 + 0.5 * Math.sin((t / PULSE_MS) * 2 * Math.PI));
-    frame = requestAnimationFrame(tick);
-  };
-  const startPulse = (on: boolean) => {
-    pulsing = on && !reduceMotion.matches && !document.hidden;
-    if (pulsing && !frame) frame = requestAnimationFrame(tick);
-    if (!pulsing) {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      setPulse(0.7);
-    }
-  };
-  let hasWarnings = false;
-  const onVisibility = () => startPulse(hasWarnings);
-  document.addEventListener('visibilitychange', onVisibility);
-  reduceMotion.addEventListener('change', onVisibility);
-
-  // The crown marks a building standing in 3D; with a flat basemap or a top-down view it would float
-  // over nothing or hide the outline's glow.
-  const placeCrown = () => {
-    const buildings3d = map.getLayer(BASEMAP_3D) && map.getLayoutProperty(BASEMAP_3D, 'visibility') !== 'none';
-    const show = buildings3d && map.getPitch() >= CROWN_MIN_PITCH;
-    if ((map.getLayoutProperty('warn-crown', 'visibility') !== 'none') !== show) {
-      map.setLayoutProperty('warn-crown', 'visibility', show ? 'visible' : 'none');
-    }
-  };
-  placeCrown();
-  map.on('pitch', placeCrown);
-  map.on('styledata', placeCrown);
 
   return {
     update(site: SiteAnalysis | null, kept: ReadonlySet<number>, focus: WarningKey | null) {
@@ -197,44 +126,30 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
       (map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(data);
 
       const warn = empty();
-      const crossingIds = new Set<number>();
-      const crossingFocus = focus === 'crossing';
+      const ids = new Set<number>();
+      const crossingFocus = focus === 'boundary' || focus === 'crossing';
       for (const b of site?.crossing ?? []) {
         // Basemap buildings are styled by id; a complex shares one id across parts, so only tint
-        // buildings the boundary cuts as a whole. Parts keep their glow and crown.
-        if (b.whole) crossingIds.add(b.id);
+        // buildings the boundary cuts as a whole. Parts keep their outline.
+        if (b.whole) ids.add(b.id);
         for (const ring of b.rings) {
           const closed = [...ring, ring[0]];
           warn.features.push(
             feature({ part: 'footprint', focus: crossingFocus }, { type: 'Polygon', coordinates: [closed] }),
             feature({ part: 'outline', focus: crossingFocus }, { type: 'LineString', coordinates: closed }),
           );
-          if (b.heightM > 0) {
-            warn.features.push(
-              feature(
-                { part: 'crown', base: b.heightM + CROWN_GAP_M, top: b.heightM + CROWN_GAP_M + CROWN_DEPTH_M },
-                { type: 'Polygon', coordinates: [closed] },
-              ),
-            );
-          }
         }
       }
       site?.roadsInside.forEach((road, i) => {
         for (const line of road.lines) {
-          warn.features.push(feature({ part: 'road', focus: focus === `road:${i}` }, { type: 'LineString', coordinates: line }));
+          warn.features.push(feature({ part: 'road', focus: focus === 'boundary' || focus === `road:${i}` }, { type: 'LineString', coordinates: line }));
         }
       });
       (map.getSource(WARN_SOURCE) as GeoJSONSource | undefined)?.setData(warn);
 
       // Tint the cut buildings themselves in the 3D basemap (whole mapped building, by id).
-      if (map.getLayer(BASEMAP_3D) && original3dColor !== undefined) {
-        const ids = [...crossingIds];
-        map.setPaintProperty(
-          BASEMAP_3D,
-          'fill-extrusion-color',
-          ids.length ? ['case', ['in', ['id'], ['literal', ids]], '#f3a08f', original3dColor] : original3dColor,
-        );
-      }
+      crossingIds = [...ids];
+      tint3d();
 
       for (const [id, filter] of original) {
         if (!map.getLayer(id)) continue;
@@ -243,16 +158,13 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
         const combined = filter ? (['all', filter as ExpressionSpecification, hide] as FilterSpecification) : hide;
         map.setFilter(id, demolished.length ? combined : (filter ?? null));
       }
-
-      hasWarnings = warn.features.length > 0;
-      startPulse(hasWarnings);
+    },
+    setAlerts(on: boolean) {
+      alerts = on;
+      for (const id of WARN_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+      tint3d();
     },
     destroy() {
-      startPulse(false);
-      document.removeEventListener('visibilitychange', onVisibility);
-      reduceMotion.removeEventListener('change', onVisibility);
-      map.off('pitch', placeCrown);
-      map.off('styledata', placeCrown);
       for (const id of LAYERS) if (map.getLayer(id)) map.removeLayer(id);
       for (const id of [SOURCE, WARN_SOURCE]) if (map.getSource(id)) map.removeSource(id);
       for (const [id, filter] of original) if (map.getLayer(id)) map.setFilter(id, filter ?? null);
