@@ -103,8 +103,10 @@ const ROAD_CLASS_NAME: Record<string, string> = {
 export const roadClassName = (c: string) => ROAD_CLASS_NAME[c] ?? c;
 
 const ON_PLOT_SHARE = 0.9;
-const CROSSING_MIN_SHARE = 0.05;
+// A boundary cuts a building when it takes in a real piece of it: at least this much area, reaching
+// at least this far in. Absolute, not a share: a 3 m sliver of a large building is still a cut.
 const CROSSING_MIN_M2 = 2;
+const CROSSING_MIN_DEPTH_M = 0.5;
 const FRONTAGE_MAX_M = 30; // edge to road centre line
 const FRONTAGE_MAX_ANGLE = (35 * Math.PI) / 180;
 const ALONGSIDE_MARGIN_M = 6; // how far past the edge's ends its road is highlighted
@@ -172,11 +174,15 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     // Mostly outside: judge each separate part (outer ring) on its own.
     for (const part of parts) {
       const partArea = areaD(part);
-      const partInside = insideOf([part]);
+      const overlap = intersectD([part], [ringPath], FillRule.NonZero, PRECISION);
+      const partInside = Math.abs(overlap.reduce((s, q) => s + areaD(q), 0));
       const share = partInside / partArea;
+      // How far the building reaches past the boundary: its overlap's deepest corner.
+      const closedRing = [...ring, ring[0]];
+      const depth = overlap.reduce((d, q) => Math.max(d, ...q.map((v) => polylineDist([v.x, v.y], closedRing))), 0);
       const building = { id, rings: [toRing(part)], areaM2: partArea, insideShare: share, heightM: heightOf(part), whole };
       if (share >= ON_PLOT_SHARE) partsOnPlot.push(building);
-      else if (share > CROSSING_MIN_SHARE && partInside > CROSSING_MIN_M2) crossing.push(building);
+      else if (partInside > CROSSING_MIN_M2 && depth >= CROSSING_MIN_DEPTH_M) crossing.push(building);
     }
   }
 
