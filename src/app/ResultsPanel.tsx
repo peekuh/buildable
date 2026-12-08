@@ -1,100 +1,72 @@
 import { useEffect, useState } from 'react';
-import { PARKING_SPACE_M2, ZONES } from '../rules/data';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
+import { PARKING_SPACE_M2 } from '../rules/data';
 import type { Design, DesignId, Evaluation } from '../rules/engine';
-import { type RuleChoices, STATION_RADIUS_M } from '../rules/useRules';
-import type { Station } from '../site/analyze';
+import type { RuleChoices } from '../rules/useRules';
+import { formatNumber } from './format';
 
 interface Props {
   evaluation: Evaluation | null;
   choices: RuleChoices;
   onChange: (next: Partial<RuleChoices>) => void;
-  stationFound: Station | null;
-  nearStation: boolean;
   computeMs: number;
   error: string | null;
+  /** A closed plot and a building type: the rules are being worked out. */
   hasPlot: boolean;
 }
 
-const fmt = (n: number, digits = 0) => n.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const MIN_PLATE_SLIDER_M2 = 300;
 
-
-export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot }: Props) {
+/** The designs the rules allow, with their stats and the controls that resize them. */
+export function ResultsPanel({ evaluation, choices, onChange, computeMs, error, hasPlot }: Props) {
   return (
-    <aside className="results" aria-label="Rules and designs">
-      <section className="card" aria-labelledby="building-heading">
-        <div className="card-heading">
-          <h2 id="building-heading">Zone</h2>
-        </div>
-        <p className="zone-line">
-          <strong>{ZONES[choices.zone].code}</strong> {ZONES[choices.zone].name} · FAR {ZONES[choices.zone].far} · OSR {ZONES[choices.zone].osr * 100}%
-        </p>
-        <label className="field-row">
-          <span>Station within {STATION_RADIUS_M} m</span>
-          <select value={choices.station} onChange={(e) => onChange({ station: e.target.value as RuleChoices['station'] })}>
-            <option value="auto">
-              Auto: {stationFound ? `yes, ${stationFound.name ?? 'station'} ${fmt(stationFound.distanceM)} m` : 'none found on the map'}
-            </option>
-            <option value="yes">Yes</option>
-            <option value="no">No</option>
-          </select>
-        </label>
-        {choices.station !== 'auto' && <p className="field-note">Set by hand: {nearStation ? 'near a station' : 'no station nearby'}.</p>}
-      </section>
+    <Card size="sm" className="flex w-full flex-col gap-2 bg-card/90 p-2.5 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium">Designs</span>
+        {evaluation && (
+          <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
+            Allowed space
+            <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
+          </Label>
+        )}
+      </div>
 
-      {!evaluation ? (
-        (error || hasPlot) && (
-          <section className="card">
-            <p className={error ? 'empty-note is-error' : 'empty-note'}>
-              {error ? `Couldn't work out the designs for this plot: ${error}` : 'Working out the rules and designs…'}
+      {evaluation ? (
+        <ScrollArea className="max-h-[calc(100dvh-7rem)]">
+          <div className="flex flex-col gap-2 pr-1.5">
+            {evaluation.designs.map((d) => (
+              <DesignBlock
+                key={d.id}
+                design={d}
+                selected={choices.design === d.id}
+                onSelect={() => onChange({ design: d.id })}
+                onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })}
+                unitWord={evaluation.type.unitWord}
+                typeName={evaluation.type.name}
+                plotAreaM2={evaluation.plotAreaM2}
+                choices={choices}
+                onChange={onChange}
+              />
+            ))}
+            <p className="px-0.5 text-[11px] text-muted-foreground tabular-nums">
+              Plot {formatNumber(evaluation.plotAreaM2)} m² · {formatNumber(computeMs)} ms
             </p>
-          </section>
-        )
+          </div>
+        </ScrollArea>
       ) : (
-        <>
-          <section className="card" aria-labelledby="designs-heading">
-            <div className="card-heading">
-              <h2 id="designs-heading">Designs</h2>
-              <label className="toggle">
-                <input type="checkbox" checked={choices.showEnvelope} onChange={(e) => onChange({ showEnvelope: e.target.checked })} />
-                Allowed space
-              </label>
-            </div>
-            <div className="design-list">
-              {evaluation.designs.map((d) => (
-                <DesignCard
-                  key={d.id}
-                  design={d}
-                  selected={choices.design === d.id}
-                  onSelect={() => onChange({ design: d.id })}
-                  onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })}
-                  unitWord={evaluation.type.unitWord}
-                  typeName={evaluation.type.name}
-                  plotAreaM2={evaluation.plotAreaM2}
-                  choices={choices}
-                  onChange={onChange}
-                />
-              ))}
-            </div>
-            <p className="field-note">
-              Plot {fmt(evaluation.plotAreaM2)} m². Updated in {fmt(computeMs)} ms.
-            </p>
-          </section>
-
-
-          <details className="card fold">
-            <summary>
-              <h2>Assumptions</h2>
-              <span className="fold-count">{evaluation.assumptions.length}</span>
-            </summary>
-            <ul className="assumption-list">
-              {evaluation.assumptions.map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ul>
-          </details>
-        </>
+        <p className={cn('px-0.5 text-[11px]', error ? 'text-destructive' : 'text-muted-foreground')}>
+          {error ? `Couldn't work out the designs: ${error}` : hasPlot ? 'Working out the designs…' : choices.type ? 'Draw a plot to see the designs.' : 'Pick a building type in the dock.'}
+        </p>
       )}
-    </aside>
+    </Card>
   );
 }
 
@@ -105,7 +77,7 @@ function withCap(caps: RuleChoices['maxFloors'], id: DesignId, cap: number | nul
   return next;
 }
 
-interface DesignCardProps {
+interface DesignBlockProps {
   design: Design;
   selected: boolean;
   onSelect: () => void;
@@ -117,59 +89,55 @@ interface DesignCardProps {
   onChange: (next: Partial<RuleChoices>) => void;
 }
 
-function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeName, plotAreaM2, choices, onChange }: DesignCardProps) {
+function DesignBlock({ design: d, selected, onSelect, onFloorCap, unitWord, typeName, plotAreaM2, choices, onChange }: DesignBlockProps) {
   const fails = d.checks.filter((c) => c.status === 'fail').length;
+  const stats = [
+    { label: 'Height', value: `${formatNumber(d.heightM, 1)} m` },
+    { label: 'Floors', value: String(d.floorsAbove) },
+    { label: 'Floor area', value: `${formatNumber(d.totalM2)} m²` },
+    { label: 'FAR', value: formatNumber(d.far, 2) },
+    ...(d.units != null ? [{ label: unitWord ?? 'Units', value: formatNumber(d.units) }] : []),
+    { label: 'Parking', value: `${formatNumber(d.parkingProvided)} / ${formatNumber(d.parkingRequired)}` },
+    { label: 'Top floor', value: `${formatNumber(d.blocks[d.blocks.length - 1]?.areaM2 ?? 0)} m²` },
+  ];
+
   return (
-    <article className={selected ? 'design is-selected' : 'design'}>
-      <button type="button" className="design-head" onClick={onSelect} aria-pressed={selected}>
-        <span className="design-title">
-          <span className="design-letter">{d.id}</span>
-          {d.name}
+    <div className="flex flex-col gap-1.5">
+      <Button
+        variant={selected ? 'secondary' : 'outline'}
+        size="sm"
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={cn(
+          'h-auto w-full flex-col items-stretch gap-1.5 px-2 py-1.5 text-left whitespace-normal active:scale-[0.99]',
+          selected && 'ring-1 ring-ring/40',
+        )}
+      >
+        <span className="flex items-center gap-1.5 text-xs font-medium">
+          <span className="grid size-4 shrink-0 place-items-center rounded-sm bg-background/60 text-[10px]">{d.id}</span>
+          <span className="truncate">{d.name}</span>
+          <Badge variant={d.pass ? 'secondary' : 'destructive'} className="ml-auto">
+            {d.pass ? 'Passes' : `${fails} fail${fails === 1 ? '' : 's'}`}
+          </Badge>
         </span>
-        <span className={d.pass ? 'verdict is-pass' : 'verdict is-fail'}>{d.pass ? 'Passes' : `${fails} fail${fails === 1 ? '' : 's'}`}</span>
-      </button>
-      {d.blocks.length > 0 && (
-        <dl className="design-stats">
-          <div>
-            <dt>Height</dt>
-            <dd>{fmt(d.heightM, 1)} m</dd>
-          </div>
-          <div>
-            <dt>Floors</dt>
-            <dd>{d.floorsAbove}</dd>
-          </div>
-          <div>
-            <dt>Floor area</dt>
-            <dd>{fmt(d.totalM2)} m²</dd>
-          </div>
-          <div>
-            <dt>FAR</dt>
-            <dd>{fmt(d.far, 2)}</dd>
-          </div>
-          {d.units != null && (
-            <div>
-              <dt>{unitWord}</dt>
-              <dd>{fmt(d.units)}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Parking</dt>
-            <dd>
-              {fmt(d.parkingProvided)} / {fmt(d.parkingRequired)}
-            </dd>
-          </div>
-          <div>
-            <dt>Top floor</dt>
-            <dd>{fmt(d.blocks[d.blocks.length - 1].areaM2)} m²</dd>
-          </div>
-        </dl>
-      )}
+        {d.blocks.length > 0 && (
+          <span className="grid grid-cols-2 gap-x-3 text-[11px]">
+            {stats.map((s) => (
+              <span key={s.label} className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-muted-foreground">{s.label}</span>
+                <span className="tabular-nums">{s.value}</span>
+              </span>
+            ))}
+          </span>
+        )}
+      </Button>
+
       {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
       {selected && d.id === 'A' && d.blocks.length > 0 && (
-        <PlateSlider design={d} chosen={choices.towerPlateM2} typeName={typeName} onChange={(v) => onChange({ towerPlateM2: v })} />
+        <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
       {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
-    </article>
+    </div>
   );
 }
 
@@ -184,47 +152,52 @@ function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; ty
     return { key: i, floors: b.floors === 1 ? `${from}` : `${from}–${from + b.floors - 1}`, use, per: b.areaM2, count: b.floors, sub: b.areaM2 * b.floors, spaces };
   });
   const sum = rows.reduce((s, r) => s + r.sub, 0);
+
   return (
-    <details className="schedule">
-      <summary>Floor schedule · {d.floorsAbove} floors add up to {fmt(sum)} m²</summary>
-      <table>
-        <thead>
-          <tr>
-            <th>Floor</th>
-            <th>Use</th>
-            <th>Each</th>
-            <th>Total</th>
-          </tr>
-        </thead>
-        <tbody>
+    <details className="px-0.5">
+      <summary className="cursor-pointer text-[11px] text-muted-foreground select-none">
+        Floor schedule · {d.floorsAbove} floors, {formatNumber(sum)} m²
+      </summary>
+      <Table className="mt-1 text-[11px]">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="h-6 px-1">Floor</TableHead>
+            <TableHead className="h-6 px-1">Use</TableHead>
+            <TableHead className="h-6 px-1">Each</TableHead>
+            <TableHead className="h-6 px-1">Total</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r) => (
-            <tr key={r.key}>
-              <td>{r.floors}</td>
-              <td>
+            <TableRow key={r.key}>
+              <TableCell className="px-1 py-0.5 tabular-nums">{r.floors}</TableCell>
+              <TableCell className="px-1 py-0.5">
                 {r.use}
-                {r.spaces != null && <span className="schedule-sub"> · {fmt(r.spaces)} spaces</span>}
-              </td>
-              <td>
+                {r.spaces != null && <span className="text-muted-foreground"> · {formatNumber(r.spaces)}</span>}
+              </TableCell>
+              <TableCell className="px-1 py-0.5 tabular-nums">
                 {r.count > 1 ? `${r.count} × ` : ''}
-                {fmt(r.per)}
-              </td>
-              <td>{fmt(r.sub)}</td>
-            </tr>
+                {formatNumber(r.per)}
+              </TableCell>
+              <TableCell className="px-1 py-0.5 tabular-nums">{formatNumber(r.sub)}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={3}>Total floor area</td>
-            <td>{fmt(sum)}</td>
-          </tr>
-          <tr>
-            <td colSpan={3}>
-              ÷ plot {fmt(plotAreaM2)} m² = floor area ratio
-            </td>
-            <td>{fmt(sum / plotAreaM2, 2)}</td>
-          </tr>
-        </tfoot>
-      </table>
+        </TableBody>
+        <TableFooter>
+          <TableRow>
+            <TableCell colSpan={3} className="px-1 py-0.5">
+              Total floor area
+            </TableCell>
+            <TableCell className="px-1 py-0.5 tabular-nums">{formatNumber(sum)}</TableCell>
+          </TableRow>
+          <TableRow>
+            <TableCell colSpan={3} className="px-1 py-0.5">
+              ÷ plot {formatNumber(plotAreaM2)} m² = floor area ratio
+            </TableCell>
+            <TableCell className="px-1 py-0.5 tabular-nums">{formatNumber(sum / plotAreaM2, 2)}</TableCell>
+          </TableRow>
+        </TableFooter>
+      </Table>
     </details>
   );
 }
@@ -240,33 +213,34 @@ function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (c
   useEffect(() => {
     if (!dragging) setValue(shown);
   }, [shown, dragging]);
+  const current = Math.min(value, d.legalFloors);
+
   return (
-    <div className="floor-control">
-      <label>
-        <span>Floors</span>
-        <input
-          type="range"
-          min={1}
-          max={d.legalFloors}
-          step={1}
-          value={Math.min(value, d.legalFloors)}
-          onPointerDown={() => setDragging(true)}
-          onPointerUp={() => setDragging(false)}
-          onBlur={() => setDragging(false)}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setValue(v);
-            onFloorCap(v >= d.legalFloors ? null : v);
-          }}
-        />
-        <strong>
-          {Math.min(value, d.legalFloors)} of {d.legalFloors}
-        </strong>
-      </label>
+    <div className="flex flex-col gap-1 px-2">
+      <div className="flex items-baseline justify-between text-[11px]">
+        <span className="text-muted-foreground">Floors</span>
+        <span className="tabular-nums">
+          {current} / {d.legalFloors}
+        </span>
+      </div>
+      <Slider
+        min={1}
+        max={d.legalFloors}
+        step={1}
+        value={[current]}
+        aria-label="Floors"
+        onPointerDown={() => setDragging(true)}
+        onPointerUp={() => setDragging(false)}
+        onBlur={() => setDragging(false)}
+        onValueChange={([next]) => {
+          setValue(next);
+          onFloorCap(next >= d.legalFloors ? null : next);
+        }}
+      />
       {d.floorCap != null && (
-        <button type="button" className="link-button" onClick={() => onFloorCap(null)}>
-          Reset to the maximum
-        </button>
+        <Button variant="link" size="xs" className="h-auto self-start px-0 text-[11px]" onClick={() => onFloorCap(null)}>
+          Reset
+        </Button>
       )}
     </div>
   );
@@ -276,7 +250,7 @@ function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (c
  * Sets design A's tower floor size. Wider floors hold the same total floor area in fewer storeys;
  * the largest setting fills the podium.
  */
-function PlateSlider({ design: d, chosen, typeName, onChange }: { design: Design; chosen: number | null; typeName: string; onChange: (m2: number | null) => void }) {
+function PlateSlider({ design: d, chosen, onChange }: { design: Design; chosen: number | null; onChange: (m2: number | null) => void }) {
   const max = Math.max(MIN_PLATE_SLIDER_M2, Math.floor(d.footprintM2 / 10) * 10);
   const shown = Math.min(max, chosen ?? d.towerPlateM2 ?? max);
   const [value, setValue] = useState(shown);
@@ -284,34 +258,32 @@ function PlateSlider({ design: d, chosen, typeName, onChange }: { design: Design
   useEffect(() => {
     if (!dragging) setValue(shown);
   }, [shown, dragging]);
+
   return (
-    <div className="floor-control">
-      <label>
-        <span>Tower base</span>
-        <input
-          type="range"
-          min={MIN_PLATE_SLIDER_M2}
-          max={max}
-          step={10}
-          value={value}
-          onPointerDown={() => setDragging(true)}
-          onPointerUp={() => setDragging(false)}
-          onBlur={() => setDragging(false)}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setValue(v);
-            onChange(v);
-          }}
-        />
-        <strong>{fmt(value)} m²</strong>
-      </label>
+    <div className="flex flex-col gap-1 px-2">
+      <div className="flex items-baseline justify-between text-[11px]">
+        <span className="text-muted-foreground">Tower base</span>
+        <span className="tabular-nums">{formatNumber(value)} m²</span>
+      </div>
+      <Slider
+        min={MIN_PLATE_SLIDER_M2}
+        max={max}
+        step={10}
+        value={[value]}
+        aria-label="Tower base"
+        onPointerDown={() => setDragging(true)}
+        onPointerUp={() => setDragging(false)}
+        onBlur={() => setDragging(false)}
+        onValueChange={([next]) => {
+          setValue(next);
+          onChange(next);
+        }}
+      />
       {chosen != null && (
-        <button type="button" className="link-button" onClick={() => onChange(null)}>
-          {value >= max ? 'Fills the podium · ' : ''}Reset to the typical size for {typeName.toLowerCase()}
-        </button>
+        <Button variant="link" size="xs" className="h-auto self-start px-0 text-[11px]" onClick={() => onChange(null)}>
+          Reset to the typical size
+        </Button>
       )}
     </div>
   );
 }
-
-const MIN_PLATE_SLIDER_M2 = 300;

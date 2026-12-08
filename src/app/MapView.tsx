@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LngLatBounds,
   Map as MapLibreMap,
@@ -39,15 +39,28 @@ const VEIL_SOURCE_ID = 'basemap-veil';
 const VEIL_LAYER_ID = 'basemap-veil';
 
 /** Default: the street map flat, without 3D buildings. Street: with them. Satellite: imagery. */
-type Basemap = 'default' | 'street' | 'satellite';
+export type Basemap = 'default' | 'street' | 'satellite';
 const BUILDINGS_3D_LAYER_ID = 'building-3d';
 const BUILDINGS_2D_LAYER_ID = 'building';
 type MapStatus = 'loading' | 'ready' | 'error';
+
+/** The camera and basemap actions the floating View card drives, reported once the editor exists. */
+export interface MapControls {
+  basemap: Basemap;
+  setBasemap(basemap: Basemap): void;
+  opacity: number;
+  setOpacity(percent: number): void;
+  /** Frame the plot without changing the tilt or rotation the user chose. */
+  fitPlot(): void;
+  topView(): void;
+  globeView(): void;
+}
 
 interface MapViewProps {
   onMapReady(map: MapLibreMap | null): void;
   onEditorReady(editor: PlotEditor | null): void;
   onEditorState(state: EditorState): void;
+  onControls(controls: MapControls | null): void;
 }
 
 function applyBasemap(map: MapLibreMap, basemap: Basemap) {
@@ -67,21 +80,21 @@ function applyMapOpacity(map: MapLibreMap, percent: number) {
   map.setPaintProperty(VEIL_LAYER_ID, 'fill-opacity', 1 - percent / 100);
 }
 
-export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewProps) {
+export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const editorRef = useRef<PlotEditor | null>(null);
   const editorStateRef = useRef<EditorState | null>(null);
   const basemapRef = useRef<Basemap>('default');
   const mapOpacityRef = useRef(100);
-  const callbacksRef = useRef({ onMapReady, onEditorReady, onEditorState });
+  const callbacksRef = useRef({ onMapReady, onEditorReady, onEditorState, onControls });
   const [basemap, setBasemap] = useState<Basemap>('default');
   const [mapOpacity, setMapOpacity] = useState(100);
   const [status, setStatus] = useState<MapStatus>('loading');
 
   useEffect(() => {
-    callbacksRef.current = { onMapReady, onEditorReady, onEditorState };
-  }, [onMapReady, onEditorReady, onEditorState]);
+    callbacksRef.current = { onMapReady, onEditorReady, onEditorState, onControls };
+  }, [onMapReady, onEditorReady, onEditorState, onControls]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -95,11 +108,13 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
       pitch: 0,
       bearing: 0,
       maxPitch: 70,
+      attributionControl: false,
       canvasContextAttributes: { antialias: true },
     });
     mapRef.current = map;
-    map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
-    map.addControl(new ScaleControl({ unit: 'metric', maxWidth: 120 }), 'bottom-left');
+    // Both bottom-right, clear of the cards at the top and the dock along the bottom.
+    map.addControl(new ScaleControl({ unit: 'metric', maxWidth: 120 }), 'bottom-right');
+    map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
 
     const isDebug = new URLSearchParams(window.location.search).has('debug');
     if (isDebug) {
@@ -192,18 +207,25 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
       mapRef.current = null;
       callbacksRef.current.onEditorReady(null);
       callbacksRef.current.onMapReady(null);
+      callbacksRef.current.onControls(null);
       if (isDebug) delete window.__buildable;
       map.remove();
     };
   }, []);
 
-  const changeBasemap = (next: Basemap) => {
+  const changeBasemap = useCallback((next: Basemap) => {
     setBasemap(next);
     basemapRef.current = next;
     if (mapRef.current) applyBasemap(mapRef.current, next);
-  };
+  }, []);
 
-  const plotBounds = (): LngLatBounds | null => {
+  const changeMapOpacity = useCallback((percent: number) => {
+    setMapOpacity(percent);
+    mapOpacityRef.current = percent;
+    if (mapRef.current) applyMapOpacity(mapRef.current, percent);
+  }, []);
+
+  const plotBounds = useCallback((): LngLatBounds | null => {
     const plot = editorStateRef.current?.plot;
     if (!plot || plot.vertices.length === 0) return null;
     const bounds = new LngLatBounds();
@@ -214,9 +236,9 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
       bounds.extend(curve[1]);
     }
     return bounds;
-  };
+  }, []);
 
-  const showTopView = () => {
+  const showTopView = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
     const bounds = plotBounds();
@@ -225,23 +247,17 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
     } else {
       map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
     }
-  };
-
-  const changeMapOpacity = (percent: number) => {
-    setMapOpacity(percent);
-    mapOpacityRef.current = percent;
-    if (mapRef.current) applyMapOpacity(mapRef.current, percent);
-  };
+  }, [plotBounds]);
 
   /** Frame the plot without changing the tilt or rotation the user chose. */
-  const zoomToPlot = () => {
+  const zoomToPlot = useCallback(() => {
     const map = mapRef.current;
     const bounds = plotBounds();
     if (!map || !bounds) return;
     map.fitBounds(bounds, { padding: 80, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700 });
-  };
+  }, [plotBounds]);
 
-  const showGlobeView = () => {
+  const showGlobeView = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
     const bounds = plotBounds();
@@ -251,63 +267,28 @@ export function MapView({ onMapReady, onEditorReady, onEditorState }: MapViewPro
       bearing: map.getBearing(),
       duration: 900,
     });
-  };
+  }, [plotBounds]);
+
+  const controls = useMemo<MapControls>(
+    () => ({
+      basemap,
+      setBasemap: changeBasemap,
+      opacity: mapOpacity,
+      setOpacity: changeMapOpacity,
+      fitPlot: zoomToPlot,
+      topView: showTopView,
+      globeView: showGlobeView,
+    }),
+    [basemap, mapOpacity, changeBasemap, changeMapOpacity, zoomToPlot, showTopView, showGlobeView],
+  );
+
+  useEffect(() => {
+    callbacksRef.current.onControls(controls);
+  }, [controls]);
 
   return (
-    <main className="map-shell">
+    <main className="map-shell h-full w-full">
       <div ref={containerRef} className="map-canvas" />
-
-      <div className="map-controls">
-        <div className="segmented" role="group" aria-label="Basemap">
-          <button
-            type="button"
-            aria-pressed={basemap === 'default'}
-            onClick={() => changeBasemap('default')}
-          >
-            Default
-          </button>
-          <button
-            type="button"
-            aria-pressed={basemap === 'street'}
-            onClick={() => changeBasemap('street')}
-          >
-            Street 3D
-          </button>
-          <button
-            type="button"
-            aria-pressed={basemap === 'satellite'}
-            onClick={() => changeBasemap('satellite')}
-          >
-            Satellite
-          </button>
-        </div>
-
-        <div className="map-actions" role="group" aria-label="Camera">
-          <button type="button" onClick={zoomToPlot}>
-            Fit plot
-          </button>
-          <button type="button" onClick={showTopView}>
-            Top view
-          </button>
-          <button type="button" onClick={showGlobeView}>
-            Globe view
-          </button>
-        </div>
-
-        <label className="map-opacity">
-          <span>Map</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={mapOpacity}
-            onChange={(e) => changeMapOpacity(Number(e.target.value))}
-            aria-label="Basemap opacity"
-          />
-          <span className="map-opacity-value">{mapOpacity}%</span>
-        </label>
-      </div>
 
       {status !== 'ready' && (
         <div className={`map-status ${status === 'error' ? 'map-status-error' : ''}`} role="status">

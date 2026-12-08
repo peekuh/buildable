@@ -15,6 +15,18 @@ export function formatSquareMetres(areaM2: number): string {
   return `${metreFormatter.format(areaM2)} m²`;
 }
 
+const numberFormatters = new Map<number, Intl.NumberFormat>();
+
+/** `1,234.5`: grouped digits with exactly `digits` decimals. */
+export function formatNumber(value: number, digits = 0): string {
+  let formatter = numberFormatters.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+    numberFormatters.set(digits, formatter);
+  }
+  return formatter.format(value);
+}
+
 /**
  * Thai land units: 1 rai = 1,600 m², 1 ngan = 400 m², 1 sq wah = 4 m².
  *

@@ -1,6 +1,16 @@
-import type { CSSProperties } from 'react';
+import { Bell, BellOff, Eye } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Switch } from '@/components/ui/switch';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import { CUT_COLORS } from '../massing/layer';
-import type { CheckFix, CutId, Evaluation } from '../rules/engine';
+import { type Cite, SOURCES } from '../rules/data';
+import type { Check, CheckFix, CutId, DesignId, Evaluation } from '../rules/engine';
 import type { RuleChoices } from '../rules/useRules';
 import { type SiteAnalysis, roadClassName } from '../site/analyze';
 import type { WarningKey } from '../site/layers';
@@ -17,27 +27,57 @@ interface Props {
   /** Pulls the boundary off cut buildings and roads; null when there is nothing it can do. */
   onFixBoundary: (() => void) | null;
   onSetRoadWidth(edge: number, widthM: number): void;
+  /** The user accepts the boundary cutting buildings and roads. */
+  ignoreBoundary: boolean;
+  onIgnoreBoundary(on: boolean): void;
+}
+
+interface FailingCheck {
+  design: DesignId;
+  check: Check;
 }
 
 interface Row {
   key: string;
   label: string;
   broken: boolean;
-  /** What breaks it, as the heading's tooltip. */
-  why: string | null;
+  /** The rule as stated, shown at the top of its popover. */
+  value: string | null;
+  /** Site conflicts the boundary row lists. */
+  breaks: string[];
+  /** The failing checks behind the row, per design. */
+  checks: FailingCheck[];
+  cite: Cite[];
+  note: string | null;
   eye: { cut: CutId } | { warning: WarningKey } | null;
   fix: CheckFix | 'boundary' | null;
+  boundary?: boolean;
+  /** Muted and not counted: the user chose to ignore this conflict. */
+  ignored?: boolean;
 }
 
 /**
- * The rules that apply, one heading each, broken first. A row carries at most an eye (show the
- * rule on the map) and a Fix (pull the boundary back, widen a road, or build fewer floors); Fix
- * all applies every fix at once.
+ * The rules that apply, one row each, broken first. A row carries at most an eye (show the rule
+ * on the map) and a Fix (pull the boundary back, widen a road, or build fewer floors); Fix all
+ * applies every fix at once. The name opens the rule's details.
  */
-export function RulesPanel({ evaluation, site, plotDrawn, choices, onChange, onFocusWarning, onShowWarning, onFixBoundary, onSetRoadWidth }: Props) {
+export function RulesPanel({
+  evaluation,
+  site,
+  plotDrawn,
+  choices,
+  onChange,
+  onFocusWarning,
+  onShowWarning,
+  onFixBoundary,
+  onSetRoadWidth,
+  ignoreBoundary,
+  onIgnoreBoundary,
+}: Props) {
   if (!plotDrawn) return null;
-  const design = evaluation?.designs.find((d) => d.id === choices.design) ?? null;
-  const failing = design?.checks.filter((c) => c.status === 'fail') ?? [];
+  const designs = evaluation?.designs ?? [];
+  const selected = designs.find((d) => d.id === choices.design) ?? null;
+  const failing = designs.flatMap((d) => d.checks.filter((c) => c.status === 'fail').map((check) => ({ design: d.id, check })));
 
   const boundaryBreaks = site
     ? [
@@ -45,39 +85,68 @@ export function RulesPanel({ evaluation, site, plotDrawn, choices, onChange, onF
         ...site.roadsInside.map((r) => `Reaches ${r.overlapM.toFixed(1)} m onto ${r.name ?? `a ${roadClassName(r.roadClass)}`}`),
       ]
     : [];
+  const boundaryBroken = boundaryBreaks.length > 0 && !ignoreBoundary;
 
   const rows: Row[] = [
     {
       key: 'boundary',
       label: 'Plot boundary',
-      broken: boundaryBreaks.length > 0,
-      why: boundaryBreaks.join(' · ') || (site && !site.complete ? 'Zoom in until the whole plot is on screen to check it' : null),
-      eye: boundaryBreaks.length ? { warning: 'boundary' } : null,
-      fix: boundaryBreaks.length && onFixBoundary ? 'boundary' : null,
+      broken: boundaryBroken,
+      ignored: boundaryBreaks.length > 0 && ignoreBoundary,
+      value: null,
+      breaks: boundaryBreaks,
+      checks: [],
+      cite: [],
+      note: site && !site.complete ? 'Zoom in until the whole plot is on screen to check it.' : null,
+      eye: boundaryBroken ? { warning: 'boundary' } : null,
+      fix: boundaryBroken && onFixBoundary ? 'boundary' : null,
+      boundary: true,
     },
     ...(evaluation?.rules ?? []).map((r): Row => {
-      const breaks = failing.filter((c) => c.rule === r.rule);
+      const breaks = failing.filter((f) => f.check.rule === r.rule);
       return {
-        key: r.label + r.value,
+        key: `rule:${r.rule}`,
         label: r.label,
         broken: breaks.length > 0,
-        why: breaks.length ? breaks.map((c) => c.detail).join(' ') : r.value,
-        eye: r.cut && design?.cuts[r.cut] ? { cut: r.cut } : null,
-        fix: breaks.find((c) => c.fix)?.fix ?? null,
+        value: r.value,
+        breaks: [],
+        checks: breaks,
+        cite: mergeCites([r.cite, ...breaks.map((f) => f.check.cite)]),
+        note: null,
+        eye: r.cut && selected?.cuts[r.cut] ? { cut: r.cut } : null,
+        fix: breaks.find((f) => f.check.fix)?.check.fix ?? null,
       };
     }),
   ];
-  // Failing checks with no rule line of their own still need a row.
-  const shown = new Set(evaluation?.rules.map((r) => r.rule));
-  for (const c of failing) {
-    if (c.rule && shown.has(c.rule)) continue;
-    rows.push({ key: `check:${c.label}`, label: c.label, broken: true, why: c.detail, eye: null, fix: c.fix ?? null });
+
+  // Failing checks with no rule line of their own still need a row, one per label.
+  const shown = new Set((evaluation?.rules ?? []).map((r) => r.rule));
+  const extra = new Map<string, FailingCheck[]>();
+  for (const f of failing) {
+    if (f.check.rule && shown.has(f.check.rule)) continue;
+    extra.set(f.check.label, [...(extra.get(f.check.label) ?? []), f]);
   }
+  for (const [label, checks] of extra) {
+    rows.push({
+      key: `check:${label}`,
+      label,
+      broken: true,
+      value: null,
+      breaks: [],
+      checks,
+      cite: mergeCites(checks.map((f) => f.check.cite)),
+      note: null,
+      eye: null,
+      fix: checks.find((f) => f.check.fix)?.check.fix ?? null,
+    });
+  }
+
   const sorted = [...rows.filter((r) => r.broken), ...rows.filter((r) => !r.broken)];
   const broken = sorted.filter((r) => r.broken);
   const fixes = broken.flatMap((r) => (r.fix ? [r.fix] : []));
+  const designIds = designs.map((d) => d.id);
 
-  const capFloors = (n: number) => design && onChange({ maxFloors: { ...choices.maxFloors, [design.id]: n } });
+  const capFloors = (n: number) => selected && onChange({ maxFloors: { ...choices.maxFloors, [selected.id]: n } });
   const apply = (fix: CheckFix | 'boundary') => {
     if (fix === 'boundary') onFixBoundary?.();
     else if ('edge' in fix) onSetRoadWidth(fix.edge, fix.widthM);
@@ -100,76 +169,224 @@ export function RulesPanel({ evaluation, site, plotDrawn, choices, onChange, onF
   };
 
   return (
-    <section className="card rules-card" aria-labelledby="rules-heading">
-      <div className="card-heading">
-        <h2 id="rules-heading">Rules</h2>
-        {broken.length > 0 && <span className="badge is-danger">{broken.length} broken</span>}
+    <Card size="sm" className="w-full gap-0 overflow-hidden bg-card/90 py-0 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
+      <div className="flex items-center gap-2 px-2 py-1.5">
+        <span className="text-xs font-medium">Rules</span>
+        {broken.length > 0 && <Badge variant="destructive">{broken.length} broken</Badge>}
         {fixes.length > 0 && (
-          <button type="button" className="fix-all" onClick={fixAll}>
+          <Button variant="secondary" size="xs" className="ml-auto active:scale-[0.97]" onClick={fixAll}>
             Fix all
-          </button>
+          </Button>
         )}
       </div>
-      <ul className="rule-rows">
-        {sorted.map((r) => {
-          const warning = r.eye && 'warning' in r.eye ? r.eye.warning : null;
-          const fix = r.fix;
-          return (
-            <li key={r.key} className={r.broken ? 'rule-item is-broken' : 'rule-item'}>
-              <span className="rule-name" title={r.why ?? undefined}>
-                {r.label}
-              </span>
-              {r.eye && 'cut' in r.eye && <CutEye cut={r.eye.cut} choices={choices} onChange={onChange} />}
-              {warning && (
-                <EyeButton label="Show on the map" pressed={false} onHover={(on) => onFocusWarning(on ? warning : null)} onClick={() => onShowWarning(warning)} />
-              )}
-              {fix && (
-                <button type="button" className="fix-one" title={fix === 'boundary' ? 'Pull the boundary back to the wall and the road edge' : fix.detail} onClick={() => apply(fix)}>
-                  Fix
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {!evaluation && <p className="field-note">Pick a building type in the dock.</p>}
-    </section>
+
+      <ScrollArea className="max-h-[min(46vh,26rem)]">
+        <div className="flex flex-col gap-0.5 px-1 pb-1">
+          {sorted.map((row) => (
+            <RuleRow
+              key={row.key}
+              row={row}
+              designIds={designIds}
+              choices={choices}
+              ignoreBoundary={ignoreBoundary}
+              onIgnoreBoundary={onIgnoreBoundary}
+              onFocusWarning={onFocusWarning}
+              onShowWarning={onShowWarning}
+              onChange={onChange}
+              onApply={apply}
+            />
+          ))}
+          {!evaluation && <p className="px-1.5 py-1 text-[11px] text-muted-foreground">Pick a building type in the dock.</p>}
+        </div>
+      </ScrollArea>
+    </Card>
   );
 }
 
-/** Shows one rule's cut on the selected design: hover previews it, a click pins it. */
-function CutEye({ cut, choices, onChange }: { cut: CutId; choices: RuleChoices; onChange(next: Partial<RuleChoices>): void }) {
-  const pinned = choices.cut === cut;
+interface RuleRowProps {
+  row: Row;
+  designIds: DesignId[];
+  choices: RuleChoices;
+  ignoreBoundary: boolean;
+  onIgnoreBoundary(on: boolean): void;
+  onFocusWarning(key: WarningKey | null): void;
+  onShowWarning(key: WarningKey): void;
+  onChange(next: Partial<RuleChoices>): void;
+  onApply(fix: CheckFix | 'boundary'): void;
+}
+
+function RuleRow({ row, designIds, choices, ignoreBoundary, onIgnoreBoundary, onFocusWarning, onShowWarning, onChange, onApply }: RuleRowProps) {
+  const cut = row.eye && 'cut' in row.eye ? row.eye.cut : null;
+  const warning = row.eye && 'warning' in row.eye ? row.eye.warning : null;
+  const pinned = cut !== null && choices.cut === cut;
+  const eyeLabel = cut && pinned ? 'Hide on the map' : 'Show on the map';
+  const toggleEye = () => {
+    if (cut) onChange({ cut: pinned ? null : cut });
+    else if (warning) onShowWarning(warning);
+  };
+  const hoverEye = (on: boolean) => {
+    if (cut) onChange({ previewCut: on ? cut : null });
+    else if (warning) onFocusWarning(on ? warning : null);
+  };
+  const fix = row.fix;
+
   return (
-    <EyeButton
-      label={pinned ? 'Hide on the map' : 'Show on the map'}
-      pressed={pinned}
-      color={CUT_COLORS[cut]}
-      onHover={(on) => onChange({ previewCut: on ? cut : null })}
-      onClick={() => onChange({ cut: pinned ? null : cut })}
-    />
+    <div className={cn('flex items-center gap-0.5 rounded-md px-1 py-0.5', row.broken && 'bg-destructive/10')}>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="xs"
+            className={cn(
+              'h-auto min-w-0 flex-1 justify-start px-1 py-1 text-left text-xs font-normal',
+              row.broken ? 'text-destructive' : row.ignored ? 'text-muted-foreground' : 'text-foreground',
+            )}
+          >
+            <span className="truncate">{row.label}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent side="right" align="start" sideOffset={8} className="w-80 gap-2 text-xs">
+          <PopoverHeader className="gap-1">
+            <PopoverTitle className="flex items-center gap-2 text-xs font-medium">
+              <span className="truncate">{row.label}</span>
+              {row.broken && <Badge variant="destructive">Broken</Badge>}
+              {row.ignored && <Badge variant="secondary">Ignored</Badge>}
+            </PopoverTitle>
+            {row.value && <PopoverDescription className="text-xs leading-relaxed">{row.value}</PopoverDescription>}
+          </PopoverHeader>
+
+          {row.breaks.length > 0 && (
+            <ul className="flex flex-col gap-0.5">
+              {row.breaks.map((why) => (
+                <li key={why} className="flex gap-1.5 leading-relaxed">
+                  <span className="text-destructive">·</span>
+                  {why}
+                </li>
+              ))}
+            </ul>
+          )}
+          {row.note && <p className="text-[11px] text-muted-foreground">{row.note}</p>}
+
+          {designIds.map((id) => {
+            const items = row.checks.filter((f) => f.design === id);
+            if (!items.length) return null;
+            return (
+              <div key={id} className="flex flex-col gap-0.5">
+                <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">Design {id}</span>
+                <ul className="flex flex-col gap-0.5">
+                  {items.map(({ check }) => (
+                    <li key={check.label} className="text-[11px] leading-relaxed">
+                      {check.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+
+          {row.cite.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {row.cite.map((c) => {
+                const source = SOURCES[c.source];
+                return (
+                  <a
+                    key={`${c.source}:${c.clause}`}
+                    href={source.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={source.name}
+                    className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {c.clause}
+                  </a>
+                );
+              })}
+            </div>
+          )}
+
+          {(row.eye || row.boundary) && (
+            <div className="flex flex-col gap-2 border-t pt-2">
+              {row.eye && (
+                <Button variant="ghost" size="xs" className="self-start active:scale-[0.97]" onClick={toggleEye}>
+                  <Eye data-icon="inline-start" />
+                  {eyeLabel}
+                </Button>
+              )}
+              {row.boundary && (
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={`ignore-${row.key}`} className="text-[11px] font-normal">
+                    Ignore boundary conflicts
+                  </Label>
+                  <Switch id={`ignore-${row.key}`} size="sm" checked={ignoreBoundary} onCheckedChange={onIgnoreBoundary} />
+                </div>
+              )}
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+
+      {row.eye && (
+        <EyeToggle label={eyeLabel} pressed={pinned} color={cut ? CUT_COLORS[cut] : undefined} onHover={hoverEye} onClick={toggleEye} />
+      )}
+      {row.boundary && (row.broken || row.ignored) && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={ignoreBoundary ? 'Stop ignoring boundary conflicts' : 'Ignore boundary conflicts'}
+              aria-pressed={ignoreBoundary}
+              className={cn('shrink-0 text-muted-foreground hover:text-foreground active:scale-[0.97]', ignoreBoundary && 'bg-muted text-foreground')}
+              onClick={() => onIgnoreBoundary(!ignoreBoundary)}
+            >
+              {ignoreBoundary ? <BellOff /> : <Bell />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{ignoreBoundary ? 'Stop ignoring boundary conflicts' : 'Ignore boundary conflicts'}</TooltipContent>
+        </Tooltip>
+      )}
+      {fix && (
+        <Button
+          variant="secondary"
+          size="xs"
+          className="shrink-0 active:scale-[0.97]"
+          title={fix === 'boundary' ? 'Pull the boundary back to the wall and the road edge' : fix.detail}
+          onClick={() => onApply(fix)}
+        >
+          Fix
+        </Button>
+      )}
+    </div>
   );
 }
 
-function EyeButton({ label, pressed, color, onHover, onClick }: { label: string; pressed: boolean; color?: string; onHover(on: boolean): void; onClick(): void }) {
+function EyeToggle({ label, pressed, color, onHover, onClick }: { label: string; pressed: boolean; color?: string; onHover(on: boolean): void; onClick(): void }) {
   return (
-    <button
-      type="button"
-      className="rule-eye"
-      aria-label={label}
-      title={label}
-      aria-pressed={pressed}
-      style={color ? ({ '--eye': color } as CSSProperties) : undefined}
-      onMouseEnter={() => onHover(true)}
-      onMouseLeave={() => onHover(false)}
-      onFocus={() => onHover(true)}
-      onBlur={() => onHover(false)}
-      onClick={onClick}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-        <circle cx="8" cy="8" r="2" fill="currentColor" />
-      </svg>
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={label}
+          aria-pressed={pressed}
+          className={cn('shrink-0 text-muted-foreground hover:text-foreground', pressed && 'bg-muted')}
+          style={color ? { color } : undefined}
+          onMouseEnter={() => onHover(true)}
+          onMouseLeave={() => onHover(false)}
+          onFocus={() => onHover(true)}
+          onBlur={() => onHover(false)}
+          onClick={onClick}
+        >
+          <Eye />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
   );
+}
+
+function mergeCites(lists: Cite[][]): Cite[] {
+  const seen = new Map<string, Cite>();
+  for (const list of lists) for (const cite of list) seen.set(`${cite.source}:${cite.clause}`, cite);
+  return [...seen.values()];
 }

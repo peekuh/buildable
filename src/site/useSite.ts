@@ -10,9 +10,10 @@ const ALERTS_KEY = 'buildable-map-alerts';
 /**
  * Keeps a site analysis for the current plot: re-reads the surroundings when the plot settles or
  * new map tiles arrive, draws the result, removes demolished buildings from the basemap, and
- * offers road-facing edges to the editor as fronts.
+ * offers road-facing edges to the editor as fronts. `suppressAlerts` hides the conflict marks
+ * while the user has chosen to ignore the boundary conflicts they flag.
  */
-export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState) {
+export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState, suppressAlerts = false) {
   const [site, setSite] = useState<SiteAnalysis | null>(null);
   const [kept, setKept] = useState<ReadonlySet<number>>(new Set());
   const [focus, setFocus] = useState<WarningKey | null>(null);
@@ -20,6 +21,8 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   const layersRef = useRef<SiteLayers | null>(null);
   const plotRef = useRef<Plot | null>(null);
   const alertsRef = useRef(alerts);
+  const suppressRef = useRef(suppressAlerts);
+  suppressRef.current = suppressAlerts;
 
   const plot = state.mode === 'editing' && state.plot?.closed && state.issues.length === 0 ? state.plot : null;
   plotRef.current = plot;
@@ -37,7 +40,7 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     if (!map || !editor) return;
     const layers = createSiteLayers(map);
     layersRef.current = layers;
-    layers.setAlerts(alertsRef.current);
+    layers.setAlerts(alertsRef.current && !suppressRef.current);
     return () => {
       layers.destroy();
       layersRef.current = null;
@@ -69,8 +72,9 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   useEffect(() => {
     alertsRef.current = alerts;
     localStorage.setItem(ALERTS_KEY, alerts ? 'on' : 'off');
-    layersRef.current?.setAlerts(alerts);
-  }, [alerts]);
+    // Ignoring the boundary conflicts hides their marks too, whatever the alerts toggle says.
+    layersRef.current?.setAlerts(alerts && !suppressAlerts);
+  }, [alerts, suppressAlerts]);
 
   const toggleKeep = useCallback((id: number) => {
     setKept((prev) => {

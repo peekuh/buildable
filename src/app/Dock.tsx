@@ -1,164 +1,300 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Building2,
+  Check,
+  Pentagon,
+  Ruler,
+  Square,
+  TrainFront,
+  Trash2,
+  type LucideIcon,
+} from 'lucide-react';
 import type { DrawTool, EditorState, PlotEditor } from '../editor';
 import { BUILDING_TYPES, type BuildingTypeId, TYPE_ORDER } from '../rules/data';
-import { TYPE_COLORS } from '../rules/useRules';
+import { type RuleChoices, TYPE_COLORS } from '../rules/useRules';
+import type { Station } from '../site/analyze';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Kbd } from '@/components/ui/kbd';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { Separator } from '@/components/ui/separator';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SearchBox } from './SearchBox';
 
 interface DockProps {
   editor: PlotEditor | null;
   state: EditorState;
   type: BuildingTypeId | null;
-  onType(type: BuildingTypeId): void;
+  onType(t: BuildingTypeId): void;
   onPlace(lngLat: [number, number]): void;
-  alerts: boolean;
-  onAlerts(on: boolean): void;
+  station: RuleChoices['station'];
+  onStation(s: RuleChoices['station']): void;
+  stationFound: Station | null;
+  nearStation: boolean;
 }
 
-const TOOLS: { id: DrawTool; label: string; key: string; icon: ReactNode }[] = [
-  { id: 'polygon', label: 'Polygon', key: 'P', icon: <path d="M4 15 3 6l7-3 7 5-3 8z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /> },
-  { id: 'rectangle', label: 'Rectangle', key: 'R', icon: <rect x="3.5" y="5" width="13" height="10" rx="1" fill="none" stroke="currentColor" strokeWidth="1.6" /> },
+const TOOLS: { id: DrawTool; label: string; key: string; icon: LucideIcon }[] = [
+  { id: 'polygon', label: 'Polygon', key: 'P', icon: Pentagon },
+  { id: 'rectangle', label: 'Rectangle', key: 'R', icon: Square },
 ];
 
-/** A floating dock at the bottom of the map, as in Figma: drawing tool, place search, building type. */
-export function Dock({ editor, state, type, onType, onPlace, alerts, onAlerts }: DockProps) {
+const metreFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const formatMetres = (metres: number) => `${metreFormatter.format(metres)} m`;
+
+/** The floating dock at the bottom of the map: drawing tool, place search, building type, plot actions. */
+export function Dock({
+  editor,
+  state,
+  type,
+  onType,
+  onPlace,
+  station,
+  onStation,
+  stationFound,
+  nearStation,
+}: DockProps) {
+  const hasPlot = state.plot !== null && state.plot.vertices.length > 0;
+
   return (
-    <div className="dock" role="toolbar" aria-label="Tools">
-      <ToolSwitcher tool={state.tool} onTool={(t) => editor?.setTool(t)} />
-      <span className="dock-divider" />
-      <SearchBox onPick={onPlace} />
-      <span className="dock-divider" />
-      <TypePicker type={type} onType={onType} />
-      <span className="dock-divider" />
-      <AlertsToggle on={alerts} onChange={onAlerts} />
+    <div className="fixed bottom-5 left-1/2 z-10 -translate-x-1/2" role="toolbar" aria-label="Tools">
+      <div className="relative flex items-center gap-1 rounded-xl border border-border/70 bg-card/90 p-1.5 shadow-lg shadow-black/25 ring-1 ring-foreground/5 backdrop-blur">
+        <ToolMenu tool={state.tool} onTool={(tool) => editor?.setTool(tool)} />
+        <Separator orientation="vertical" />
+        <SearchBox onPick={onPlace} />
+        <Separator orientation="vertical" />
+        <TypeMenu type={type} onType={onType} />
+        <StationPopover station={station} onStation={onStation} found={stationFound} near={nearStation} />
+        <EdgeLengthsPopover metrics={state.metrics} disabled={!hasPlot || !state.metrics} />
+        <Separator orientation="vertical" />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Clear plot"
+              disabled={!editor || !hasPlot}
+              onClick={() => editor?.clear()}
+            >
+              <Trash2 />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Clear plot</TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   );
 }
 
-/** Turns the in-map conflict marks on and off (A); the rules panel still lists them. */
-function AlertsToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'a' || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      onChange(!on);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [on, onChange]);
-  const label = on ? 'Hide map alerts (A)' : 'Show map alerts (A)';
-  return (
-    <button type="button" className={on ? 'dock-tool is-active' : 'dock-tool'} aria-pressed={on} aria-label={label} title={label} onClick={() => onChange(!on)}>
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M10 3.5 17.5 16h-15z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-        <path d="M10 8.5v3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        <circle cx="10" cy="14" r="0.9" fill="currentColor" />
-        {!on && <path d="M3.5 3.5 16.5 16.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />}
-      </svg>
-    </button>
-  );
-}
-
-/** Closes a popup on any press outside `ref`. */
-function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | null>, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) close();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, ref, close]);
-}
-
-/** One button for the current tool, with a caret that opens the other tools above it (Figma's tool groups). */
-function ToolSwitcher({ tool, onTool }: { tool: DrawTool; onTool(t: DrawTool): void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
-  useDismiss(open, ref, () => setOpen(false));
+/** The current drawing tool; the menu above it switches between polygon and rectangle. */
+function ToolMenu({ tool, onTool }: { tool: DrawTool; onTool(tool: DrawTool): void }) {
   const current = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
+  const CurrentIcon = current.icon;
   return (
-    <div className="tool-switcher" ref={ref}>
-      <button type="button" className="dock-tool is-active" aria-label={`${current.label} tool`} title={`${current.label} (${current.key})`} onClick={() => onTool(current.id)}>
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          {current.icon}
-        </svg>
-      </button>
-      <button type="button" className={open ? 'dock-caret is-open' : 'dock-caret'} aria-label="Choose drawing tool" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      </button>
-      {open && (
-        <ul className="dock-popup tool-menu" role="menu">
-          {TOOLS.map((t) => (
-            <li key={t.id}>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={t.id === tool}
-                className={t.id === tool ? 'tool-item is-active' : 'tool-item'}
-                onClick={() => {
-                  onTool(t.id);
-                  setOpen(false);
-                }}
-              >
-                <span className="tool-check" aria-hidden="true">
-                  {t.id === tool ? '✓' : ''}
-                </span>
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  {t.icon}
-                </svg>
-                <span className="tool-label">{t.label}</span>
-                <kbd>{t.key}</kbd>
-              </button>
-            </li>
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="secondary" size="icon" aria-label={`${current.label} tool`}>
+              <CurrentIcon />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>
+          {current.label}
+          <Kbd>{current.key}</Kbd>
+        </TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent side="top" align="start" sideOffset={12} className="w-44">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Draw</DropdownMenuLabel>
+          {TOOLS.map(({ id, label, key, icon: Icon }) => (
+            <DropdownMenuItem key={id} onSelect={() => onTool(id)}>
+              <Icon />
+              <span className="flex-1">{label}</span>
+              {id === tool && <Check />}
+              <Kbd>{key}</Kbd>
+            </DropdownMenuItem>
           ))}
-        </ul>
-      )}
-    </div>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-function TypePicker({ type, onType }: { type: BuildingTypeId | null; onType(type: BuildingTypeId): void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
-  useDismiss(open, ref, () => setOpen(false));
+/** The building type; the swatch on the button and in the list is the type's massing colour. */
+function TypeMenu({ type, onType }: { type: BuildingTypeId | null; onType(t: BuildingTypeId): void }) {
   return (
-    <div className="dock-type" ref={ref}>
-      <button type="button" className={type ? 'dock-type-button' : 'dock-type-button is-empty'} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {type && <span className="type-swatch" style={{ background: TYPE_COLORS[type] }} />}
-        {type ? BUILDING_TYPES[type].name : 'Building type'}
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M3 7.5 6 4.5l3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      </button>
-      {open && (
-        <ul className="dock-popup type-popup" role="listbox" aria-label="Building type">
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={type ? `Building type: ${BUILDING_TYPES[type].name}` : 'Building type'}
+              className="relative"
+            >
+              <Building2 />
+              {type && (
+                <span
+                  className="absolute right-1 bottom-1 size-1.5 rounded-full ring-2 ring-card"
+                  style={{ background: TYPE_COLORS[type] }}
+                  aria-hidden="true"
+                />
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Building type</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent side="top" align="start" sideOffset={12} className="w-52">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Building type</DropdownMenuLabel>
           {TYPE_ORDER.map((id) => (
-            <li key={id}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={type === id}
-                className={type === id ? 'is-active' : undefined}
-                onClick={() => {
-                  onType(id);
-                  setOpen(false);
-                }}
-              >
-                <span className="type-swatch" style={{ background: TYPE_COLORS[id] }} />
-                {BUILDING_TYPES[id].name}
-              </button>
-            </li>
+            <DropdownMenuItem key={id} onSelect={() => onType(id)}>
+              <span
+                className="size-2.5 rounded-full"
+                style={{ background: TYPE_COLORS[id] }}
+                aria-hidden="true"
+              />
+              <span className="flex-1">{BUILDING_TYPES[id].name}</span>
+              {id === type && <Check />}
+            </DropdownMenuItem>
           ))}
-        </ul>
-      )}
-    </div>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The transit station the site analysis found near the plot, and whether the rules may count it. */
+function StationPopover({
+  station,
+  onStation,
+  found,
+  near,
+}: {
+  station: RuleChoices['station'];
+  onStation(s: RuleChoices['station']): void;
+  found: Station | null;
+  near: boolean;
+}) {
+  return (
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant={near ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-label="Station within 500 m"
+            >
+              <TrainFront />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Station within 500 m</TooltipContent>
+      </Tooltip>
+      <PopoverContent side="top" align="start" sideOffset={12} className="w-64 gap-2">
+        <div className="flex items-baseline justify-between gap-3">
+          <PopoverTitle className="text-xs">Station</PopoverTitle>
+          <span className="text-xs text-muted-foreground tabular-nums">500 m</span>
+        </div>
+        <div className="rounded-md bg-muted/60 px-2 py-1.5">
+          {found ? (
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="truncate text-xs">{found.name ?? 'Unnamed station'}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {formatMetres(found.distanceM)}
+              </span>
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">None found near the plot.</span>
+          )}
+        </div>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={station}
+          onValueChange={(value) => value && onStation(value as RuleChoices['station'])}
+          className="w-full"
+          aria-label="Count the station"
+        >
+          <ToggleGroupItem value="auto" className="flex-1">
+            Auto
+          </ToggleGroupItem>
+          <ToggleGroupItem value="yes" className="flex-1">
+            Yes
+          </ToggleGroupItem>
+          <ToggleGroupItem value="no" className="flex-1">
+            No
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Length of each plot edge, longest read like a schedule row. */
+function EdgeLengthsPopover({
+  metrics,
+  disabled,
+}: {
+  metrics: EditorState['metrics'];
+  disabled: boolean;
+}) {
+  const lengths = metrics?.edgeLengthsM ?? [];
+  return (
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="Edge lengths" disabled={disabled}>
+              <Ruler />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Edge lengths</TooltipContent>
+      </Tooltip>
+      <PopoverContent side="top" align="start" sideOffset={12} className="w-48 gap-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <PopoverTitle className="text-xs">Edge lengths</PopoverTitle>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {metrics ? formatMetres(metrics.perimeterM) : '—'}
+          </span>
+        </div>
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="h-6 px-1 text-xs">Edge</TableHead>
+              <TableHead className="h-6 px-1 text-right text-xs">m</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {lengths.map((length, index) => (
+              <TableRow key={index}>
+                <TableCell className="px-1 py-1 tabular-nums">{index + 1}</TableCell>
+                <TableCell className="px-1 py-1 text-right tabular-nums">
+                  {metreFormatter.format(length)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </PopoverContent>
+    </Popover>
   );
 }

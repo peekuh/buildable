@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Search } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { cn } from '@/lib/utils';
 
 // Photon (komoot's OpenStreetMap geocoder) matches as you type, prefixes included ("sat" finds
 // Sathon), which Nominatim does not. Results are kept to Bangkok and ranked near the city centre.
@@ -65,8 +69,9 @@ function loadRecents(): Recent[] {
 }
 
 /**
- * Place search in the dock. Focusing it opens a panel above the dock, as wide as the dock, like
- * Figma's actions menu: recent places and suggestions while empty, live results while typing.
+ * Fixed-width place search in the dock. Focusing it opens a panel above the dock, as wide as the
+ * dock, like Figma's actions menu: recent places and suggestions while empty, live results while
+ * typing.
  */
 export function SearchBox({ onPick }: { onPick(lngLat: [number, number]): void }) {
   const [query, setQuery] = useState('');
@@ -150,61 +155,73 @@ export function SearchBox({ onPick }: { onPick(lngLat: [number, number]): void }
   };
 
   return (
-    <form className="dock-search" onSubmit={onSubmit} role="search">
-      <svg className="dock-search-icon" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-      <input
-        ref={inputRef}
-        id="place-search"
-        type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') inputRef.current?.blur();
-          if (!typing || !results.length) return;
-          if (e.key === 'ArrowDown') setActive((i) => (i + 1) % results.length);
-          if (e.key === 'ArrowUp') setActive((i) => (i - 1 + results.length) % results.length);
-        }}
-        placeholder={SUGGESTIONS[example]}
-        aria-label="Search for a place"
-        autoComplete="off"
-        spellCheck={false}
-      />
+    <>
+      <form className="w-[220px] shrink-0" onSubmit={onSubmit} role="search">
+        <InputGroup>
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={inputRef}
+            id="place-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') inputRef.current?.blur();
+              if (!typing || !results.length) return;
+              if (e.key === 'ArrowDown') setActive((i) => (i + 1) % results.length);
+              if (e.key === 'ArrowUp') setActive((i) => (i - 1 + results.length) % results.length);
+            }}
+            placeholder={SUGGESTIONS[example]}
+            aria-label="Search for a place"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </InputGroup>
+      </form>
       {open && (
         // Buttons keep focus in the field (mousedown is prevented) so the panel stays open.
-        <div className="dock-popup search-panel" onMouseDown={(e) => e.preventDefault()}>
+        <div
+          className="absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col gap-1 overflow-hidden rounded-xl border border-border/70 bg-popover/95 p-1.5 shadow-xl shadow-black/25 ring-1 ring-foreground/5 backdrop-blur transition-[opacity,transform] duration-150 ease-out starting:translate-y-1 starting:scale-[0.98] starting:opacity-0 motion-reduce:transition-none"
+          onMouseDown={(e) => e.preventDefault()}
+        >
           {typing ? (
             <>
               {areaMatches.length > 0 && (
-                <>
-                  <h3 className="panel-heading">Areas</h3>
-                  <ul className="panel-chips">
+                <Section title="Areas">
+                  <div className="flex flex-wrap gap-1 px-1.5 pb-2">
                     {areaMatches.map((name) => (
-                      <li key={name}>
-                        <button type="button" className="panel-chip" onClick={() => void pickSuggestion(name)}>
-                          {name}
-                        </button>
-                      </li>
+                      <Button
+                        key={name}
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void pickSuggestion(name)}
+                      >
+                        {name}
+                      </Button>
                     ))}
-                  </ul>
-                </>
+                  </div>
+                </Section>
               )}
-              {status === 'loading' && <p className="panel-status">Searching…</p>}
-              {status === 'empty' && <p className="panel-status">No places found for “{query.trim()}”.</p>}
-              {status === 'error' && <p className="panel-status is-error">Search failed{error ? ` (${error})` : ''}.</p>}
+              {status === 'loading' && <Status>Searching…</Status>}
+              {status === 'empty' && <Status>No places found for “{query.trim()}”.</Status>}
+              {status === 'error' && <Status error>Search failed{error ? ` (${error})` : ''}.</Status>}
               {status === 'ready' && (
-                <ul className="panel-list" role="listbox">
+                <ul role="listbox" className="flex flex-col">
                   {results.map((place, i) => (
-                    <li key={place.id}>
-                      <button type="button" className={i === active ? 'panel-item is-active' : 'panel-item'} onMouseEnter={() => setActive(i)} onClick={() => pickPlace(place)}>
-                        <span className="panel-item-title">{place.title}</span>
-                        <span className="panel-item-sub">{place.sub}</span>
-                      </button>
-                    </li>
+                    <ResultRow
+                      key={place.id}
+                      title={place.title}
+                      sub={place.sub}
+                      active={i === active}
+                      option
+                      onHover={() => setActive(i)}
+                      onClick={() => pickPlace(place)}
+                    />
                   ))}
                 </ul>
               )}
@@ -212,35 +229,86 @@ export function SearchBox({ onPick }: { onPick(lngLat: [number, number]): void }
           ) : (
             <>
               {recents.length > 0 && (
-                <>
-                  <h3 className="panel-heading">Recent</h3>
-                  <ul className="panel-list">
+                <Section title="Recent">
+                  <ul className="flex flex-col">
                     {recents.map((r) => (
-                      <li key={r.title}>
-                        <button type="button" className="panel-item" onClick={() => go(r)}>
-                          <span className="panel-item-title">{r.title}</span>
-                          <span className="panel-item-sub">{r.sub}</span>
-                        </button>
-                      </li>
+                      <ResultRow key={r.title} title={r.title} sub={r.sub} onClick={() => go(r)} />
                     ))}
                   </ul>
-                </>
+                </Section>
               )}
-              <h3 className="panel-heading">Suggestions</h3>
-              <ul className="panel-chips">
-                {SUGGESTIONS.map((name) => (
-                  <li key={name}>
-                    <button type="button" className="panel-chip" onClick={() => void pickSuggestion(name)}>
+              <Section title="Suggestions">
+                <div className="flex flex-wrap gap-1 px-1.5 pb-2">
+                  {SUGGESTIONS.map((name) => (
+                    <Button
+                      key={name}
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => void pickSuggestion(name)}
+                    >
                       {name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {status === 'loading' && <p className="panel-status">Finding…</p>}
+                    </Button>
+                  ))}
+                </div>
+              </Section>
+              {status === 'loading' && <Status>Finding…</Status>}
             </>
           )}
         </div>
       )}
-    </form>
+    </>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1">
+      <h3 className="px-1.5 pt-1 text-[11px] font-medium text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Status({ error, children }: { error?: boolean; children: ReactNode }) {
+  return (
+    <p className={cn('px-1.5 py-1 text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>
+      {children}
+    </p>
+  );
+}
+
+function ResultRow({
+  title,
+  sub,
+  active,
+  option,
+  onHover,
+  onClick,
+}: {
+  title: string;
+  sub: string;
+  active?: boolean;
+  option?: boolean;
+  onHover?(): void;
+  onClick(): void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        role={option ? 'option' : undefined}
+        aria-selected={option ? active : undefined}
+        onMouseEnter={onHover}
+        onClick={onClick}
+        className={cn(
+          'flex w-full flex-col items-start gap-px rounded-md px-1.5 py-1.5 text-left transition-colors',
+          active ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60',
+        )}
+      >
+        <span className="w-full truncate text-sm">{title}</span>
+        {sub && <span className="w-full truncate text-xs text-muted-foreground">{sub}</span>}
+      </button>
+    </li>
   );
 }
