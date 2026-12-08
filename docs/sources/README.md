@@ -15,5 +15,9 @@ later amendments are separate Gazette notices.
 The Gazette site sits behind a bot check, so plain `curl` gets a challenge page; these were fetched
 through a normal browser session. To find a notice, search the site by volume (เล่ม) and issue (ตอน).
 
-Not included: later amendments to MR33 and MR55, and the EIA notification (the engine's EIA threshold still
-rests on a secondary source).
+The EIA threshold cites the Ministry of Natural Resources and Environment notification on projects that
+require an EIA report (พ.ศ. ๒๕๖๑, Gazette เล่ม ๑๓๖ ตอนพิเศษ ๓ ง หน้า ๑, 4 Jan 2019):
+https://ratchakitcha.soc.go.th/documents/17067321.pdf. It is linked, not stored here, and its
+condominium schedule (80 units or 4,000 m²) has not been checked against the PDF.
+
+Not included: later amendments to MR33 and MR55.

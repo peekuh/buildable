@@ -5,17 +5,16 @@
  * - Ministerial Regulation 33 (B.E. 2535): high-rise and extra-large buildings.
  * - Ministerial Regulation 55 (B.E. 2543): open space, setbacks, height.
  * - Ministerial Regulation 7 (B.E. 2517) as amended by No. 64 (B.E. 2555): parking.
+ * Links go to the Royal Gazette originals; copies are in docs/sources.
  */
 
 export const SOURCES = {
-  plan: { name: 'Bangkok Comprehensive Plan 2556', url: 'https://lawplayer.com/th/act/pythainlp_65c00507d91ad439' },
-  mr33: { name: 'Ministerial Regulation 33 (2535)', url: 'https://lawplayer.com/th/act/pythainlp_7e669ae6954267e6' },
-  mr55: {
-    name: 'Ministerial Regulation 55 (2543)',
-    url: 'https://hydrolaw.thaiwater.net/%E0%B8%81%E0%B8%8E%E0%B8%81%E0%B8%A3%E0%B8%B0%E0%B8%97%E0%B8%A3%E0%B8%A7%E0%B8%87-%E0%B8%89%E0%B8%9A%E0%B8%B1%E0%B8%9A%E0%B8%97%E0%B8%B5%E0%B9%88-55-%E0%B8%9E-%E0%B8%A8-2543-%E0%B8%AD%E0%B8%AD/',
-  },
-  mr7: { name: 'Ministerial Regulation 7 (2517), amended 2555', url: 'https://lawplayer.com/th/act/pythainlp_e13a0f7e0f4545f8' },
-  eia: { name: 'EIA notification (secondary source)', url: 'https://www.kap.co.th/overview-of-the-environmental-impact-assessment-in-thailand/' },
+  plan: { name: 'Bangkok Comprehensive Plan 2556 (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/1969710.pdf' },
+  mr33: { name: 'Ministerial Regulation 33 (2535) (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/1624992.pdf' },
+  mr55: { name: 'Ministerial Regulation 55 (2543) (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/19247.pdf' },
+  mr7: { name: 'Ministerial Regulation 7 (2517) (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/1304859.pdf' },
+  mr64: { name: 'Ministerial Regulation 64 (2555), amending MR7 (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/1952330.pdf' },
+  eia: { name: 'MNRE notification on projects requiring an EIA, 2561 (Royal Gazette)', url: 'https://ratchakitcha.soc.go.th/documents/17067321.pdf' },
 } as const;
 
 export type SourceId = keyof typeof SOURCES;
@@ -159,7 +158,8 @@ export const BUILDING_TYPES: Record<BuildingTypeId, BuildingType> = {
     unitM2: 32,
     unitWord: 'rooms',
     parking: { kind: 'hotelHall', m2PerSpace: 10, hallShare: 0.05 },
-    parkingCite: { source: 'mr7', clause: 'ข้อ 2(2), 3(1)(ข), 3(1)(ซ)' },
+    // MR64 ข้อ 1 and 4 replaced MR7 ข้อ 2(2) and 3(1)(ข), the hotel parking rules.
+    parkingCite: { source: 'mr64', clause: 'ข้อ 1, 4 (MR7 ข้อ 2(2), 3(1)(ข)); MR7 ข้อ 3(1)(ซ)' },
     towerPlateM2: 1000,
     eia: true,
     note: 'Open space at the 10% non-residential rate: a hotel is a public building, not a dwelling (assumption).',
