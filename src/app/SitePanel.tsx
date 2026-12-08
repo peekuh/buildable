@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
-import type { EditorState, PlotEditor } from '../editor';
+import type { EditorState } from '../editor';
 import { type SiteAnalysis, roadClassName } from '../site/analyze';
 import type { WarningKey } from '../site/layers';
 import { formatSquareMetres } from './format';
 
 interface SitePanelProps {
-  editor: PlotEditor | null;
   state: EditorState;
   site: SiteAnalysis | null;
   kept: ReadonlySet<number>;
@@ -17,7 +15,7 @@ interface SitePanelProps {
 }
 
 /** What the plot sits on and next to: roads it fronts, buildings on it, and boundary conflicts. */
-export function SitePanel({ editor, state, site, kept, onToggleKeep, onFocusWarning, onShowWarning }: SitePanelProps) {
+export function SitePanel({ state, site, kept, onToggleKeep, onFocusWarning, onShowWarning }: SitePanelProps) {
   const warningProps = (key: WarningKey) => ({
     type: 'button' as const,
     className: 'issue-link',
@@ -64,44 +62,6 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep, onFocusWarn
           )}
 
           <div className="site-group">
-            <h3>Roads along the plot</h3>
-            {plot.edgeKinds.some((k, i) => k === 'front' || site.frontage[i]) ? (
-              <ol className="site-list">
-                {plot.edgeKinds.map((kind, i) => {
-                  const road = site.frontage[i];
-                  if (kind !== 'front' && !road) return null;
-                  return (
-                    <li key={i}>
-                      <div className="site-row">
-                        <span>
-                          Edge {i + 1} <span className="site-kind">{kind}</span>
-                        </span>
-                        <span className="site-width-label">
-                          Road width
-                          <WidthInput
-                            value={plot.edgeRoadWidths[i]}
-                            placeholder={road?.estimatedWidthM ?? null}
-                            onChange={(m) => editor?.setEdgeRoadWidth(i, m)}
-                          />
-                        </span>
-                      </div>
-                      <p className="site-sub">
-                        {state.metrics ? `Frontage ${state.metrics.edgeLengthsM[i].toFixed(1)} m · ` : ''}
-                        {road
-                          ? `${road.name ?? 'Unnamed road'} · ${roadClassName(road.roadClass)}, centre line ${road.distanceM.toFixed(1)} m away`
-                          : 'No road found along this edge'}
-                        {plot.edgeRoadWidths[i] === null && road ? ` · width estimated from road type` : ''}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className="site-sub">No road found along any edge. Set an edge to front and enter its road width if the plot has access.</p>
-            )}
-          </div>
-
-          <div className="site-group">
             <h3>Buildings on the plot</h3>
             {site.onPlot.length === 0 && site.partsOnPlot.length === 0 ? (
               <p className="site-sub">None on the map.</p>
@@ -138,36 +98,5 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep, onFocusWarn
         </>
       )}
     </section>
-  );
-}
-
-/** Road width field: empty means "use the estimate", shown as the placeholder. */
-function WidthInput({ value, placeholder, onChange }: { value: number | null; placeholder: number | null; onChange(m: number | null): void }) {
-  const [text, setText] = useState(value === null ? '' : String(value));
-  const [focused, setFocused] = useState(false);
-  useEffect(() => {
-    if (!focused) setText(value === null ? '' : String(value));
-  }, [value, focused]);
-  return (
-    <label className="site-width">
-      <input
-        type="number"
-        min={0}
-        step={0.5}
-        value={text}
-        placeholder={placeholder === null ? '—' : String(placeholder)}
-        aria-label="Road width in metres"
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onChange={(e) => {
-          setText(e.target.value);
-          const raw = e.target.value.trim();
-          if (raw === '') return onChange(null);
-          const m = Number(raw);
-          if (Number.isFinite(m) && m >= 0) onChange(m);
-        }}
-      />
-      <span className="setback-unit">m</span>
-    </label>
   );
 }

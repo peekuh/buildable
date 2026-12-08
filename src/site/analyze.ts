@@ -71,6 +71,10 @@ export interface RoadOverlap extends RoadRef {
 export interface Frontage extends RoadRef {
   /** Distance from the edge's midpoint to the road's centre line, m. */
   distanceM: number;
+  /** The point on the road's centre line opposite the edge's midpoint (WGS84). */
+  anchor: LngLat;
+  /** The road's centre line alongside this edge (WGS84), for highlighting it on the map. */
+  line: LngLat[];
   /** Typical carriageway width for this class of road, m; a stand-in until the user enters one. */
   estimatedWidthM: number;
 }
@@ -103,6 +107,7 @@ const CROSSING_MIN_SHARE = 0.05;
 const CROSSING_MIN_M2 = 2;
 const FRONTAGE_MAX_M = 30; // edge to road centre line
 const FRONTAGE_MAX_ANGLE = (35 * Math.PI) / 180;
+const ALONGSIDE_MARGIN_M = 6; // how far past the edge's ends its road is highlighted
 const ROAD_OVERLAP_MIN_M = 1; // road widths are estimates: tolerate the plot touching the kerb
 const ROAD_GLOW_MARGIN_M = 25; // a road onto the plot is highlighted this far beyond it
 const MIN_ZOOM = 14; // the tiles' own maximum zoom; below it buildings are generalised away
@@ -222,7 +227,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     const tl = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
     const tangent: Vec = [(p[0] - q[0]) / tl, (p[1] - q[1]) / tl];
     const outward: Vec = ccw ? [tangent[1], -tangent[0]] : [-tangent[1], tangent[0]];
-    let best: { d: number; road: (typeof roads)[number] } | null = null;
+    let best: { d: number; road: (typeof roads)[number]; foot: Vec } | null = null;
     for (const road of roads) {
       for (let k = 0; k < road.line.length - 1; k++) {
         const s0 = road.line[k];
@@ -239,13 +244,20 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
         const t = Math.max(0, Math.min(1, ((mid[0] - s0[0]) * sx + (mid[1] - s0[1]) * sy) / (sl * sl)));
         const foot: Vec = [s0[0] + sx * t, s0[1] + sy * t];
         if ((foot[0] - mid[0]) * outward[0] + (foot[1] - mid[1]) * outward[1] < 0) continue;
-        best = { d, road };
+        best = { d, road, foot };
       }
     }
     frontRoads[i] = best?.road ?? null;
     if (!best) return null;
     const roadClass = best.road.ref.roadClass;
-    return { roadClass, name: nameOf(best.road.line, roadClass), distanceM: best.d, estimatedWidthM: ROAD_WIDTH_M[roadClass] };
+    return {
+      roadClass,
+      name: nameOf(best.road.line, roadClass),
+      distanceM: best.d,
+      estimatedWidthM: ROAD_WIDTH_M[roadClass],
+      anchor: toLngLat(frame, best.foot),
+      line: alongside(best.road.line, a, b).map((v) => toLngLat(frame, v)),
+    };
   });
 
   // Roads the plot reaches onto: the carriageway is the centre line plus half the road's width
@@ -394,4 +406,24 @@ function roadOverlap(line: Vec[], ring: Vec[], halfWidth: number): number {
     }
   }
   return deepest;
+}
+
+/** The part of a road's centre line that runs alongside edge a→b (a little past each end). */
+function alongside(line: Vec[], a: Vec, b: Vec): Vec[] {
+  const ex = b[0] - a[0];
+  const ey = b[1] - a[1];
+  const len = Math.hypot(ex, ey) || 1;
+  const along = (p: Vec) => ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / len;
+  const out: Vec[] = [];
+  for (let k = 0; k < line.length - 1; k++) {
+    const p = line[k];
+    const q = line[k + 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])));
+    for (let s = 0; s <= steps; s++) {
+      const v: Vec = [p[0] + ((q[0] - p[0]) * s) / steps, p[1] + ((q[1] - p[1]) * s) / steps];
+      const t = along(v);
+      if (t >= -ALONGSIDE_MARGIN_M && t <= len + ALONGSIDE_MARGIN_M) out.push(v);
+    }
+  }
+  return out;
 }

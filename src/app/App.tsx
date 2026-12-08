@@ -5,6 +5,7 @@ import { MapView } from './MapView';
 import { PlotPanel } from './PlotPanel';
 import { SearchBox } from './SearchBox';
 import { SitePanel } from './SitePanel';
+import { RoadTags } from '../site/RoadTags';
 import { ResultsPanel } from './ResultsPanel';
 import { useSite } from '../site/useSite';
 import { DEFAULT_CHOICES, type RuleChoices, useRules } from '../rules/useRules';
@@ -59,7 +60,6 @@ export function App() {
         <SearchBox onPick={handlePlacePick} />
         <PlotPanel editor={editor} state={editorState} />
         <SitePanel
-          editor={editor}
           state={editorState}
           site={site}
           kept={kept}
@@ -77,6 +77,7 @@ export function App() {
         onEditorReady={handleEditorReady}
         onEditorState={handleEditorState}
       />
+      <RoadTags map={map} editor={editor} state={editorState} site={site} />
 
       <ResultsPanel
         evaluation={evaluation}
