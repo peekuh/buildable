@@ -75,6 +75,8 @@ export type RuleKey = 'zone' | 'use' | 'far' | 'osr' | 'open' | 'height' | 'road
 export interface Check {
   label: string;
   rule?: RuleKey;
+  /** For a failing check that a lower building fixes: the floor count that does it. */
+  fix?: { maxFloors: number; detail: string };
   status: CheckStatus;
   detail: string;
   cite: Cite[];
@@ -402,9 +404,32 @@ class Designer {
   design(id: DesignId): Design {
     const legal = this.best(id, Infinity);
     const cap = this.input.maxFloors[id];
-    if (cap == null || !legal.stack || cap >= legal.stack.floorsAbove) return this.describe(id, legal.regime, legal.stack, legal.stack, null);
-    const capped = this.best(id, Math.max(1, Math.round(cap)));
-    return this.describe(id, capped.regime, capped.stack, legal.stack, Math.max(1, Math.round(cap)));
+    const capped = cap == null || !legal.stack || cap >= legal.stack.floorsAbove ? null : Math.max(1, Math.round(cap));
+    const built = capped == null ? legal : this.best(id, capped);
+    const design = this.describe(id, built.regime, built.stack, legal.stack, capped);
+    this.verifyFixes(id, design, legal.stack);
+    return design;
+  }
+
+  /**
+   * A floor cap estimated from the design as built can fall short: with fewer floors the design is
+   * rebuilt (fewer parking floors, more of the use). Rebuild it at the suggested cap, lowering the
+   * cap until the check passes; drop the fix when no cap does.
+   */
+  private verifyFixes(id: DesignId, design: Design, legal: Stack | null) {
+    for (const check of design.checks) {
+      const fix = check.fix;
+      if (check.status !== 'fail' || !fix) continue;
+      check.fix = undefined;
+      for (let n = fix.maxFloors; n >= 1; n--) {
+        const trial = this.best(id, n);
+        const after = this.describe(id, trial.regime, trial.stack, legal, n);
+        if (!after.checks.some((c) => c.status === 'fail' && c.label === check.label)) {
+          check.fix = { maxFloors: n, detail: fix.detail.replace(/^Build \d+ floors/, `Build ${n} floors`) };
+          break;
+        }
+      }
+    }
   }
 
   /** The best stack for a design under a floor cap, and the setback regime it was built to. */
@@ -573,9 +598,12 @@ class Designer {
             checks.push({ label: 'Use permitted in the zone', rule: 'use', status: 'pass', detail: `${what}: under ${limit}, so no road or station condition.`, cite: [this.zone.cite] });
           } else {
             const ok = conditionMet(c, road, this.input.nearStation);
+            // Fewer floors keep the use under the threshold.
+            const under = floorsWhile(s, (f) => (c.measure === 'rooms' ? Math.floor((f.unitAreaM2 * t.efficiency) / (t.unitM2 ?? 1)) : f.usableM2) <= c.above);
             checks.push({
               label: 'Use permitted in the zone', rule: 'use',
               status: ok ? 'pass' : 'fail',
+              fix: !ok && under > 1 ? { maxFloors: under, detail: `Build ${under} floors, under ${limit}` } : undefined,
               detail: `${what} is over ${limit}: needs a road at least ${c.minRoadM} m wide or a mass-transit station within 500 m. ${
                 ok ? (road >= c.minRoadM ? `Road is ${m(road)} wide.` : 'Station within 500 m.') : `Widest road is ${m(road)}, no station within 500 m.`
               }`,
@@ -639,9 +667,12 @@ class Designer {
         const needRoad = total > HUGE_BUILDING_M2 ? HUGE_BUILDING_ROAD_M : LARGE_BUILDING_ROAD_M;
         const ok = this.roads.find((r) => r.widthM >= needRoad && r.lengthM >= FRONTAGE_MIN_M);
         const widest = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
+        // Below 23 m and 10,000 m² the high-rise rules stop applying.
+        const midRise = floorsWhile(s, (f) => f.heightM < HIGH_RISE_M && f.totalM2 < EXTRA_LARGE_M2);
         checks.push({
           label: 'Road frontage (high-rise)', rule: 'highRise',
           status: !isHighRise && !isExtraLarge ? 'info' : ok ? 'pass' : 'fail',
+          fix: (isHighRise || isExtraLarge) && !ok && midRise > 1 ? { maxFloors: midRise, detail: `Build ${midRise} floors, under 23 m and 10,000 m²` } : undefined,
           detail: ok
             ? `${m(ok.lengthM)} along ${roadName(ok)}, ${m(ok.widthM, 0)} wide (needs ${FRONTAGE_MIN_M} m on a road at least ${needRoad} m wide).`
             : `Needs ${FRONTAGE_MIN_M} m of frontage on a public road at least ${needRoad} m wide. ${widest ? `Widest road: ${roadName(widest)}, ${m(widest.widthM, 0)}.` : 'No road.'}${
@@ -841,4 +872,29 @@ function innerEdges(rings: Vec[][], plotRings: Vec[][]): [Vec, Vec][] {
     }
   }
   return out;
+}
+
+interface FloorTotals {
+  heightM: number;
+  totalM2: number;
+  usableM2: number;
+  unitAreaM2: number;
+}
+
+/** How many floors, from the ground up, keep `ok` true for the running totals (0 if the first breaks it). */
+function floorsWhile(s: Stack, ok: (f: FloorTotals) => boolean): number {
+  const f: FloorTotals = { heightM: 0, totalM2: 0, usableM2: 0, unitAreaM2: 0 };
+  let n = 0;
+  for (const b of s.blocks) {
+    const step = (b.z1 - b.z0) / b.floors;
+    for (let k = 0; k < b.floors; k++) {
+      f.heightM = b.z0 + (k + 1) * step;
+      f.totalM2 += b.areaM2;
+      if (b.use !== 'parking') f.usableM2 += b.areaM2;
+      if (b.use === 'use') f.unitAreaM2 += b.areaM2;
+      if (!ok(f)) return n;
+      n += 1;
+    }
+  }
+  return n;
 }

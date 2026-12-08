@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, PlotEditor } from '../editor';
 import { MapView } from './MapView';
@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { Dock } from './Dock';
 import { RulesPanel } from './RulesPanel';
 import { BuildingTags } from '../site/BuildingTags';
+import { trimmedPlot } from '../site/fixBoundary';
 import { RoadTags } from '../site/RoadTags';
 import { ResultsPanel } from './ResultsPanel';
 import { useSite } from '../site/useSite';
@@ -49,6 +50,11 @@ export function App() {
     setEditorState(next);
   }, []);
 
+  // The boundary fix needs both the plot and what the site analysis found around it.
+  const plotNow = editorState.plot;
+  const boundaryFix = useMemo(() => (plotNow?.closed && site ? trimmedPlot(plotNow, site) : null), [plotNow, site]);
+  const fixBoundary = boundaryFix && editor ? () => editor.setPlot(boundaryFix) : null;
+
   const handlePlacePick = useCallback((lngLat: [number, number]) => {
     mapRef.current?.flyTo({ center: lngLat, zoom: 17, duration: 1400, essential: true });
   }, []);
@@ -69,6 +75,7 @@ export function App() {
           onChange={changeChoices}
           onFocusWarning={setFocus}
           onShowWarning={showWarning}
+          onFixBoundary={fixBoundary}
         />
         <footer className="panel-footer">
           <span>Basemap © OpenFreeMap · data © OpenStreetMap contributors</span>
@@ -104,6 +111,7 @@ export function App() {
         error={error}
         hasPlot={hasPlot}
       />
+
 
     </div>
   );
