@@ -76,6 +76,7 @@ export function App() {
           onFocusWarning={setFocus}
           onShowWarning={showWarning}
           onFixBoundary={fixBoundary}
+          onSetRoadWidth={(edge, w) => editor?.setEdgeRoadWidth(edge, w)}
         />
         <footer className="panel-footer">
           <span>Basemap © OpenFreeMap · data © OpenStreetMap contributors</span>

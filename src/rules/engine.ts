@@ -72,11 +72,17 @@ export type CheckStatus = 'pass' | 'fail' | 'info';
 /** Which rule a check tests, so a failing check can be shown on its rule. */
 export type RuleKey = 'zone' | 'use' | 'far' | 'osr' | 'open' | 'height' | 'road' | 'neighbour' | 'highRise' | 'midRise' | 'parking' | 'user';
 
+/**
+ * How the tool can make a failing check pass: build fewer floors, or (for road-width conditions)
+ * take the road along an edge to be as wide as the rule needs.
+ */
+export type CheckFix = { maxFloors: number; detail: string } | { edge: number; widthM: number; detail: string };
+
 export interface Check {
   label: string;
   rule?: RuleKey;
   /** For a failing check that a lower building fixes: the floor count that does it. */
-  fix?: { maxFloors: number; detail: string };
+  fix?: CheckFix;
   status: CheckStatus;
   detail: string;
   cite: Cite[];
@@ -419,7 +425,7 @@ class Designer {
   private verifyFixes(id: DesignId, design: Design, legal: Stack | null) {
     for (const check of design.checks) {
       const fix = check.fix;
-      if (check.status !== 'fail' || !fix) continue;
+      if (check.status !== 'fail' || !fix || !('maxFloors' in fix)) continue;
       check.fix = undefined;
       for (let n = fix.maxFloors; n >= 1; n--) {
         const trial = this.best(id, n);
@@ -600,10 +606,19 @@ class Designer {
             const ok = conditionMet(c, road, this.input.nearStation);
             // Fewer floors keep the use under the threshold.
             const under = floorsWhile(s, (f) => (c.measure === 'rooms' ? Math.floor((f.unitAreaM2 * t.efficiency) / (t.unitM2 ?? 1)) : f.usableM2) <= c.above);
+            // The plainest fix is the road: widen the widest one to what the zone asks for.
+            const widestRoad = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
+            const fix: CheckFix | undefined = ok
+              ? undefined
+              : widestRoad
+                ? { edge: widestRoad.edge, widthM: c.minRoadM, detail: `Set ${roadName(widestRoad)} to ${c.minRoadM} m wide` }
+                : under > 1
+                  ? { maxFloors: under, detail: `Build ${under} floors, under ${limit}` }
+                  : undefined;
             checks.push({
               label: 'Use permitted in the zone', rule: 'use',
               status: ok ? 'pass' : 'fail',
-              fix: !ok && under > 1 ? { maxFloors: under, detail: `Build ${under} floors, under ${limit}` } : undefined,
+              fix,
               detail: `${what} is over ${limit}: needs a road at least ${c.minRoadM} m wide or a mass-transit station within 500 m. ${
                 ok ? (road >= c.minRoadM ? `Road is ${m(road)} wide.` : 'Station within 500 m.') : `Widest road is ${m(road)}, no station within 500 m.`
               }`,
@@ -669,10 +684,19 @@ class Designer {
         const widest = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
         // Below 23 m and 10,000 m² the high-rise rules stop applying.
         const midRise = floorsWhile(s, (f) => f.heightM < HIGH_RISE_M && f.totalM2 < EXTRA_LARGE_M2);
+        // Widen the widest road the plot has enough frontage on; failing that, build under 23 m.
+        const long = this.roads.filter((r) => r.lengthM >= FRONTAGE_MIN_M).reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
+        const frontageFix: CheckFix | undefined = !(isHighRise || isExtraLarge) || ok
+          ? undefined
+          : long
+            ? { edge: long.edge, widthM: needRoad, detail: `Set ${roadName(long)} to ${needRoad} m wide` }
+            : midRise > 1
+              ? { maxFloors: midRise, detail: `Build ${midRise} floors, under 23 m and 10,000 m²` }
+              : undefined;
         checks.push({
           label: 'Road frontage (high-rise)', rule: 'highRise',
           status: !isHighRise && !isExtraLarge ? 'info' : ok ? 'pass' : 'fail',
-          fix: (isHighRise || isExtraLarge) && !ok && midRise > 1 ? { maxFloors: midRise, detail: `Build ${midRise} floors, under 23 m and 10,000 m²` } : undefined,
+          fix: frontageFix,
           detail: ok
             ? `${m(ok.lengthM)} along ${roadName(ok)}, ${m(ok.widthM, 0)} wide (needs ${FRONTAGE_MIN_M} m on a road at least ${needRoad} m wide).`
             : `Needs ${FRONTAGE_MIN_M} m of frontage on a public road at least ${needRoad} m wide. ${widest ? `Widest road: ${roadName(widest)}, ${m(widest.widthM, 0)}.` : 'No road.'}${

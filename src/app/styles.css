@@ -279,33 +279,9 @@ ul {
   vertical-align: 1px;
 }
 
-.issues li:has(.issue-link) {
-  display: flex;
-  align-items: baseline;
-}
 
-.issues li:has(.issue-link)::before {
-  flex: none;
-}
 
-.issue-link {
-  flex: 1;
-  margin: -2px -4px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
 
-.issue-link:hover,
-.issue-link:focus-visible {
-  background: rgba(180, 35, 24, 0.09);
-  outline: none;
-}
 
 .edges h3 {
   margin-bottom: 6px;
@@ -729,29 +705,8 @@ ul {
 
 
 
-.cites {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: 2px;
-  vertical-align: 1px;
-}
 
-.cites a {
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--surface-soft);
-  border: 1px solid var(--line);
-  font-size: 10px;
-  color: var(--muted);
-  text-decoration: none;
-  white-space: nowrap;
-}
 
-.cites a:hover {
-  color: var(--accent-strong);
-  border-color: var(--accent);
-}
 
 
 
@@ -807,41 +762,9 @@ ul {
   color: var(--danger);
 }
 
-.cut-toggle {
-  --cut: #f06a1d;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 4px 0 0;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--cut) 35%, white);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cut) 7%, white);
-  color: color-mix(in srgb, var(--cut) 70%, black);
-  font-size: 11px;
-  cursor: pointer;
-}
 
-.cut-toggle:hover,
-.cut-toggle:focus-visible,
-.cut-toggle.is-on {
-  border-color: var(--cut);
-  background: color-mix(in srgb, var(--cut) 16%, white);
-}
 
-.cut-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: var(--cut);
-}
 
-.cut-none {
-  display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--muted);
-}
 
 .schedule {
   padding: 8px 10px;
@@ -1192,29 +1115,8 @@ ul {
 
 
 
-.rule-breaks {
-  display: grid;
-  gap: 4px;
-  margin-top: 4px;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  color: var(--danger);
-}
 
-.rule-breaks button {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
 
-.rule-breaks button:hover {
-  text-decoration: underline;
-}
 
 /* --------------------------------------------------------- building tags -- */
 
@@ -1430,8 +1332,62 @@ ul {
 }
 
 .rule-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
   padding: 2px 6px;
   border-radius: 8px;
+}
+
+.rule-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-item.is-broken .rule-name {
+  color: var(--danger);
+}
+
+.rule-eye {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: transform 120ms ease-out, color 120ms ease, background-color 120ms ease;
+}
+
+.rule-eye[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--eye, var(--accent)) 14%, white);
+  color: var(--eye, var(--accent));
+}
+
+.rule-eye:active {
+  transform: scale(0.94);
+}
+
+.rule-eye:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rule-eye:hover {
+    background: var(--surface-soft);
+    color: var(--eye, var(--ink));
+  }
 }
 
 .rule-item + .rule-item {
@@ -1443,62 +1399,12 @@ ul {
   box-shadow: inset 3px 0 0 var(--danger);
 }
 
-.rule-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 
-.rule-toggle {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-soft);
-  text-align: left;
-  cursor: pointer;
-}
 
-.rule-item.is-broken .rule-toggle {
-  color: var(--danger);
-}
 
-.rule-chevron {
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  opacity: 0.6;
-  transform: rotate(-45deg);
-  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
-}
 
-.rule-toggle[aria-expanded='true'] .rule-chevron {
-  transform: rotate(45deg);
-}
 
-.rule-summary {
-  margin: -2px 0 6px 14px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--danger);
-}
 
-.rule-details {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 8px 14px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-soft);
-}
 
 .fix-one,
 .fix-all {
