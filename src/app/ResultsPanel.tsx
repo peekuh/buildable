@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BUILDING_TYPES, type BuildingTypeId, type Cite, PARKING_SPACE_M2, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
 import type { CutId, Design, DesignId, Evaluation } from '../rules/engine';
+import { CUT_COLORS } from '../massing/layer';
 import { type RuleChoices, STATION_RADIUS_M, TYPE_COLORS } from '../rules/useRules';
 import type { Station } from '../site/analyze';
 
@@ -258,6 +259,7 @@ function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design:
     <button
       type="button"
       className={pinned ? 'cut-toggle is-on' : 'cut-toggle'}
+      style={{ '--cut': CUT_COLORS[cutId] } as React.CSSProperties}
       aria-pressed={pinned}
       onMouseEnter={() => onChange({ previewCut: cutId })}
       onMouseLeave={() => onChange({ previewCut: null })}

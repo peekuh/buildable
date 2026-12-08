@@ -1034,15 +1034,16 @@ ul {
 }
 
 .cut-toggle {
+  --cut: #f06a1d;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   margin: 4px 0 0;
   padding: 2px 8px;
-  border: 1px solid #f6c4a5;
+  border: 1px solid color-mix(in srgb, var(--cut) 35%, white);
   border-radius: 999px;
-  background: #fff4ec;
-  color: #9a3d0b;
+  background: color-mix(in srgb, var(--cut) 7%, white);
+  color: color-mix(in srgb, var(--cut) 70%, black);
   font-size: 11px;
   cursor: pointer;
 }
@@ -1050,16 +1051,15 @@ ul {
 .cut-toggle:hover,
 .cut-toggle:focus-visible,
 .cut-toggle.is-on {
-  border-color: #f06a1d;
-  background: #fde3d2;
+  border-color: var(--cut);
+  background: color-mix(in srgb, var(--cut) 16%, white);
 }
 
 .cut-swatch {
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  background: #f06a1d;
-  opacity: 0.7;
+  background: var(--cut);
 }
 
 .cut-none {

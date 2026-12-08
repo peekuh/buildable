@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { type CustomLayerInterface, type GeoJSONSource, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl';
 import type { LngLat } from '../editor';
 import { type Vec, frameAt, toLngLat } from '../editor/geometry';
-import type { Block, BlockUse, Cut } from '../rules/engine';
+import type { Block, BlockUse, Cut, CutId } from '../rules/engine';
 
 const LAYER_ID = 'massing-3d';
 const MIN_ZOOM = 13; // below this the massing is a speck, and globe view needs another projection
@@ -14,6 +14,7 @@ export interface MassingScene {
   envelope: Block[];
   /** One rule shown: its line on the ground and what it trims off the design, as a wireframe. */
   cut: Cut | null;
+  cutId: CutId | null;
   useColor: string;
 }
 
@@ -27,7 +28,14 @@ const COLORS: Record<Exclude<BlockUse, 'use'>, string> = {
   parking: '#9aa3ad',
 };
 const ENVELOPE_COLOR = '#2f7fd8';
-const CUT_COLOR = '#f06a1d';
+/** Road setbacks red, neighbour setbacks green; the rest orange like the editor's own setbacks. */
+export const CUT_COLORS: Record<CutId, string> = {
+  road: '#dc2626',
+  neighbour: '#16a34a',
+  plane: '#f06a1d',
+  cap: '#f06a1d',
+  user: '#f06a1d',
+};
 const RULE_LINE_SOURCE = 'rule-line';
 const RULE_LINE_LAYER = 'rule-line';
 
@@ -80,7 +88,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       id: RULE_LINE_LAYER,
       type: 'line',
       source: RULE_LINE_SOURCE,
-      paint: { 'line-color': CUT_COLOR, 'line-width': 3, 'line-dasharray': [2, 1.2] },
+      paint: { 'line-color': CUT_COLORS.road, 'line-width': 3, 'line-dasharray': [2, 1.2] },
       layout: { 'line-cap': 'butt' },
     },
     LAYER_ID,
@@ -115,13 +123,17 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     floorLines: new THREE.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.35 }),
     envelope: new THREE.MeshBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
     envelopeLines: new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.4, depthWrite: false }),
-    cutLines: new THREE.LineBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.95 }),
+    cutLines: new THREE.LineBasicMaterial({ color: CUT_COLORS.road, transparent: true, opacity: 0.95 }),
   };
 
   return {
     update(next) {
       clear();
       visible = !!next && (next.blocks.length > 0 || next.envelope.length > 0 || !!next.cut?.blocks.length);
+      if (next?.cutId) {
+        materials.cutLines.color.set(CUT_COLORS[next.cutId]);
+        map.setPaintProperty(RULE_LINE_LAYER, 'line-color', CUT_COLORS[next.cutId]);
+      }
       setRuleLine(next?.origin ?? null, next?.cut?.line ?? []);
       if (next) {
         const mc = MercatorCoordinate.fromLngLat(next.origin, 0);

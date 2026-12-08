@@ -152,6 +152,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
             blocks: design.blocks,
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
+            cutId: shownCut,
             useColor: TYPE_COLORS[choices.type],
           }
         : null,
