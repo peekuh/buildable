@@ -85,7 +85,7 @@ export interface EditorState {
  *
  * It owns: its own MapLibre sources/layers (ids prefixed `plot-`), pointer handling on the map
  * canvas, the edge popup (kind and setback of a clicked edge) and right-click menu, and the
- * keyboard shortcuts Enter / Escape / Backspace / Delete / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y (ignored while
+ * keyboard shortcuts Enter / Escape / Backspace / Delete / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y / P (polygon tool) / R (rectangle tool) (ignored while
  * focus is in a text field). It never moves the camera.
  *
  * The shell owns: creating the map, layout, panels, camera buttons, basemap switching and search.

@@ -935,6 +935,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     } else if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       editor.redo();
+    } else if (!mod && !e.altKey && (e.key === 'p' || e.key === 'P' || e.key === 'r' || e.key === 'R')) {
+      e.preventDefault();
+      editor.setTool(e.key.toLowerCase() === 'p' ? 'polygon' : 'rectangle');
     } else if (drawing && e.key === 'Enter') {
       e.preventDefault();
       finishDrawing();
