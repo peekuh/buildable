@@ -198,28 +198,6 @@ ul {
   outline-offset: 2px;
 }
 
-/* ------------------------------------------------------------- plot copy -- */
-
-.mode-hint {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--surface-soft);
-  border-left: 3px solid var(--line-strong);
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--ink-soft);
-}
-
-.mode-drawing {
-  background: var(--amber-soft);
-  border-left-color: var(--amber-line);
-}
-
-.mode-editing {
-  background: var(--accent-soft);
-  border-left-color: var(--accent);
-}
-
 .blocked {
   padding: 7px 10px;
   border-radius: 8px;
@@ -345,12 +323,6 @@ ul {
   color: var(--ink);
 }
 
-.edges-count {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
 .site-note {
   padding: 8px 10px;
   border-radius: 8px;
@@ -430,53 +402,9 @@ ul {
   font-size: 12px;
 }
 
-.setbacks {
-  display: grid;
-  gap: 6px;
-}
-
-.setbacks h3 {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.setback-row {
-  display: grid;
-  grid-template-columns: 1fr 76px auto;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--ink-soft);
-}
-
-.setback-count {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.setback-row input {
-  width: 100%;
-  padding: 4px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 .setback-unit {
   color: var(--muted);
   font-size: 11px;
-}
-
-.setbacks-buildable {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12.5px;
-  color: var(--ink-soft);
 }
 
 /* --------------------------------------------------------------- search -- */
@@ -498,11 +426,6 @@ ul {
 
 .search-form input:focus {
   border-color: var(--accent);
-}
-
-.search-note {
-  font-size: 10.5px;
-  color: var(--muted);
 }
 
 .search-status {

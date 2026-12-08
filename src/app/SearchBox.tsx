@@ -166,7 +166,6 @@ export function SearchBox({ onPick }: SearchBoxProps) {
           spellCheck={false}
         />
       </form>
-      <p className="search-note">Bangkok only · OpenStreetMap Nominatim</p>
 
       {status === 'loading' && <p className="search-status">Searching…</p>}
       {status === 'empty' && (
