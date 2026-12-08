@@ -69,8 +69,12 @@ export interface Block {
 
 export type CheckStatus = 'pass' | 'fail' | 'info';
 
+/** Which rule a check tests, so a failing check can be shown on its rule. */
+export type RuleKey = 'zone' | 'use' | 'far' | 'osr' | 'open' | 'height' | 'road' | 'neighbour' | 'highRise' | 'midRise' | 'parking' | 'user';
+
 export interface Check {
   label: string;
+  rule?: RuleKey;
   status: CheckStatus;
   detail: string;
   cite: Cite[];
@@ -111,6 +115,7 @@ export interface Design {
 
 export interface RuleLine {
   label: string;
+  rule: RuleKey;
   value: string;
   cite: Cite[];
   cut?: CutId;
@@ -528,7 +533,7 @@ class Designer {
 
     if (!this.roads.length) {
       checks.push({
-        label: 'Road access',
+        label: 'Road access', rule: 'height',
         status: 'fail',
         detail: 'No edge is marked as facing a public road. Mark the road edge as a front.',
         cite: [{ source: 'mr55', clause: 'ข้อ 41, 44' }],
@@ -536,7 +541,7 @@ class Designer {
     }
     if (!s) {
       checks.push({
-        label: 'Fits on the plot',
+        label: 'Fits on the plot', rule: 'neighbour',
         status: 'fail',
         detail: highRise
           ? 'Nothing fits once the plot keeps 6 m clear on every side and its open space.'
@@ -557,7 +562,7 @@ class Designer {
       // Use permitted in the zone.
       const conditions = this.zone.conditions[t.id] ?? [];
       if (!conditions.length) {
-        checks.push({ label: 'Use permitted in the zone', status: 'pass', detail: `${t.name} has no size or road conditions in ${this.zone.code}.`, cite: [this.zone.cite] });
+        checks.push({ label: 'Use permitted in the zone', rule: 'use', status: 'pass', detail: `${t.name} has no size or road conditions in ${this.zone.code}.`, cite: [this.zone.cite] });
       } else {
         const road = this.widestRoadM();
         for (const c of conditions) {
@@ -565,11 +570,11 @@ class Designer {
           const what = c.measure === 'rooms' ? `${fmt(amount)} rooms` : m2(amount);
           const limit = c.measure === 'rooms' ? `${c.above} rooms` : m2(c.above);
           if (amount <= c.above) {
-            checks.push({ label: 'Use permitted in the zone', status: 'pass', detail: `${what}: under ${limit}, so no road or station condition.`, cite: [this.zone.cite] });
+            checks.push({ label: 'Use permitted in the zone', rule: 'use', status: 'pass', detail: `${what}: under ${limit}, so no road or station condition.`, cite: [this.zone.cite] });
           } else {
             const ok = conditionMet(c, road, this.input.nearStation);
             checks.push({
-              label: 'Use permitted in the zone',
+              label: 'Use permitted in the zone', rule: 'use',
               status: ok ? 'pass' : 'fail',
               detail: `${what} is over ${limit}: needs a road at least ${c.minRoadM} m wide or a mass-transit station within 500 m. ${
                 ok ? (road >= c.minRoadM ? `Road is ${m(road)} wide.` : 'Station within 500 m.') : `Widest road is ${m(road)}, no station within 500 m.`
@@ -582,27 +587,27 @@ class Designer {
 
       const farCap = highRise ? Math.min(this.zone.far, MR33_FAR_CAP) : this.zone.far;
       checks.push({
-        label: 'Floor area ratio',
+        label: 'Floor area ratio', rule: 'far',
         status: total <= farCap * plot + 1 ? 'pass' : 'fail',
         detail: `${fmt(total / plot, 2)} of ${fmt(farCap)} : 1 (${m2(total)} of ${m2(farCap * plot)}; parking counted).`,
         cite: highRise ? [this.zone.cite, { source: 'mr33', clause: 'ข้อ 5' }] : [this.zone.cite],
       });
       checks.push({
-        label: 'Open space ratio',
+        label: 'Open space ratio', rule: 'osr',
         status: open >= this.zone.osr * total - 1 ? 'pass' : 'fail',
         detail: `${m2(open)} open, ${fmt((open / total) * 100, 1)}% of floor area (needs ${fmt(this.zone.osr * 100)}%). Half of it planted, permeable ground: at least ${m2(open / 2)}.`,
         cite: [this.zone.cite],
       });
       if (highRise) {
         checks.push({
-          label: 'Open ground (high-rise)',
+          label: 'Open ground (high-rise)', rule: 'open',
           status: open >= openShare * plot - 1 ? 'pass' : 'fail',
           detail: `${m2(open)}, ${fmt((open / plot) * 100)}% of the plot (needs ${fmt(openShare * 100)}%).`,
           cite: [{ source: 'mr33', clause: 'ข้อ 6' }],
         });
       } else {
         checks.push({
-          label: 'Open ground',
+          label: 'Open ground', rule: 'open',
           status: open >= openShare * (s.maxFloorM2) - 1 ? 'pass' : 'fail',
           detail: `${m2(open)}; needs ${fmt(openShare * 100)}% of the largest floor (${m2(openShare * s.maxFloorM2)}).`,
           cite: [{ source: 'mr55', clause: 'ข้อ 33' }],
@@ -611,7 +616,7 @@ class Designer {
       if (this.main) {
         const far = this.main;
         checks.push({
-          label: 'Height plane from the road',
+          label: 'Height plane from the road', rule: 'height',
           status: 'pass',
           detail: `${m(height)} tall. Each point stays within 2 × its distance to the far side of ${roadName(far)} (${m(far.widthM, 0)} wide); upper floors step back from that edge where needed.`,
           cite: [{ source: 'mr55', clause: 'ข้อ 44, 46' }],
@@ -621,7 +626,7 @@ class Designer {
       const legal = legalSetbacks(this.input.edges, this.roads, regime);
       const roadLines = this.roads.map((r) => `${m(legal[r.edge])} from ${roadName(r)}`).join(', ');
       checks.push({
-        label: 'Setbacks',
+        label: 'Setbacks', rule: 'neighbour',
         status: 'pass',
         detail: highRise
           ? `6 m from every boundary and the road, which also leaves the 6 m fire-truck access around the building.${roadLines ? ` Road: ${roadLines}.` : ''}`
@@ -635,7 +640,7 @@ class Designer {
         const ok = this.roads.find((r) => r.widthM >= needRoad && r.lengthM >= FRONTAGE_MIN_M);
         const widest = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
         checks.push({
-          label: 'Road frontage (high-rise)',
+          label: 'Road frontage (high-rise)', rule: 'highRise',
           status: !isHighRise && !isExtraLarge ? 'info' : ok ? 'pass' : 'fail',
           detail: ok
             ? `${m(ok.lengthM)} along ${roadName(ok)}, ${m(ok.widthM, 0)} wide (needs ${FRONTAGE_MIN_M} m on a road at least ${needRoad} m wide).`
@@ -646,7 +651,7 @@ class Designer {
         });
       } else {
         checks.push({
-          label: 'Below the high-rise thresholds',
+          label: 'Below the high-rise thresholds', rule: 'midRise',
           status: height < HIGH_RISE_M && total < EXTRA_LARGE_M2 ? 'pass' : 'fail',
           detail: `${m(height)} (under 23 m) and ${m2(total)} (under 10,000 m²), so the high-rise rules don't apply.`,
           cite: [{ source: 'mr33', clause: 'ข้อ 1' }],
@@ -654,7 +659,7 @@ class Designer {
         });
       }
       checks.push({
-        label: 'Parking',
+        label: 'Parking', rule: 'parking',
         status: s.parkingProvided >= s.parkingRequired ? 'pass' : 'fail',
         detail: `${fmt(s.parkingRequired)} spaces required, ${fmt(s.parkingProvided)} provided on ${s.parkingFloors} floor${s.parkingFloors === 1 ? '' : 's'} (≈${PARKING_SPACE_M2} m² per space).`,
         cite: [t.parkingCite],
@@ -724,11 +729,11 @@ class Designer {
     const t = this.type;
     const z = this.zone;
     const lines: RuleLine[] = [
-      { label: 'Zone', value: `${z.code} · ${z.name}`, cite: [z.cite] },
-      { label: 'Floor area ratio', value: `up to ${z.far} : 1 → ${m2(z.far * this.plotM2)}`, cite: [z.cite] },
-      { label: 'Open space ratio', value: `open ground ≥ ${fmt(z.osr * 100)}% of total floor area, half of it planted`, cite: [z.cite] },
+      { label: 'Zone', rule: 'zone', value: `${z.code} · ${z.name}`, cite: [z.cite] },
+      { label: 'Floor area ratio', rule: 'far', value: `up to ${z.far} : 1 → ${m2(z.far * this.plotM2)}`, cite: [z.cite] },
+      { label: 'Open space ratio', rule: 'osr', value: `open ground ≥ ${fmt(z.osr * 100)}% of total floor area, half of it planted`, cite: [z.cite] },
       {
-        label: 'Open ground',
+        label: 'Open ground', rule: 'open',
         value: `≥ ${t.residential ? 30 : 10}% of the largest floor; ≥ ${t.residential ? 30 : 10}% of the plot once high-rise`,
         cite: [{ source: 'mr55', clause: 'ข้อ 33' }, { source: 'mr33', clause: 'ข้อ 6' }],
       },
@@ -736,20 +741,20 @@ class Designer {
     if (this.main) {
       const r = this.main;
       lines.push({
-        label: 'Height',
+        label: 'Height', rule: 'height',
         value: `≤ 2 × distance to the far side of ${r.name ?? `edge ${r.edge + 1}`} (${m(r.widthM, 0)}${r.source === 'entered' ? '' : `, ${r.source}`}): ${m(2 * r.widthM, 0)} at the road edge, rising 2 m per metre back`,
         cite: [{ source: 'mr55', clause: 'ข้อ 44' }],
         cut: 'plane',
       });
     } else {
-      lines.push({ label: 'Height', value: 'set by the road: mark the edge that faces a public road', cite: [{ source: 'mr55', clause: 'ข้อ 44' }] });
+      lines.push({ label: 'Height', rule: 'height', value: 'set by the road: mark the edge that faces a public road', cite: [{ source: 'mr55', clause: 'ข้อ 44' }] });
     }
     if (this.roads.length) {
       const per = this.roads.map(
         (r) => `${m(roadSetback(r.widthM))} from ${r.name ?? `edge ${r.edge + 1}`} (${m(r.widthM, 0)} road${r.source === 'entered' ? '' : `, ${r.source}`})`,
       );
       lines.push({
-        label: this.roads.length > 1 ? 'Road setbacks' : 'Road setback',
+        label: this.roads.length > 1 ? 'Road setbacks' : 'Road setback', rule: 'road',
         value: `${per.join('; ')}; 6 m once high-rise`,
         cite: [{ source: 'mr55', clause: 'ข้อ 41' }, { source: 'mr33', clause: 'ข้อ 4' }],
         cut: 'road',
@@ -757,21 +762,21 @@ class Designer {
     }
     lines.push(
       {
-        label: 'Neighbour setbacks',
+        label: 'Neighbour setbacks', rule: 'neighbour',
         value: '2 m up to 9 m tall, 3 m up to 23 m, 6 m for high-rise (walls with windows)',
         cite: [{ source: 'mr55', clause: 'ข้อ 50' }, { source: 'mr33', clause: 'ข้อ 4' }],
         cut: 'neighbour',
       },
-      { label: 'High-rise', value: '≥ 23 m or ≥ 10,000 m²: 12 m of frontage on a road ≥ 10 m wide, 6 m fire access all round, FAR ≤ 10', cite: [{ source: 'mr33', clause: 'ข้อ 1–5' }] },
-      { label: 'Mid-rise cap (design B)', value: 'kept under 23 m and 10,000 m² so the high-rise rules don’t apply', cite: [{ source: 'mr33', clause: 'ข้อ 1' }], cut: 'cap' },
-      { label: 'Parking', value: parkingRate(t), cite: [t.parkingCite] },
+      { label: 'High-rise', rule: 'highRise', value: '≥ 23 m or ≥ 10,000 m²: 12 m of frontage on a road ≥ 10 m wide, 6 m fire access all round, FAR ≤ 10', cite: [{ source: 'mr33', clause: 'ข้อ 1–5' }] },
+      { label: 'Mid-rise cap (design B)', rule: 'midRise', value: 'kept under 23 m and 10,000 m² so the high-rise rules don’t apply', cite: [{ source: 'mr33', clause: 'ข้อ 1' }], cut: 'cap' },
+      { label: 'Parking', rule: 'parking', value: parkingRate(t), cite: [t.parkingCite] },
     );
     if (this.input.edges.some((e) => e.userSetbackM > 0)) {
-      lines.push({ label: 'Your own setbacks', value: 'from the plot editor, applied wherever larger than the legal ones', cite: [], cut: 'user' });
+      lines.push({ label: 'Your own setbacks', rule: 'user', value: 'from the plot editor, applied wherever larger than the legal ones', cite: [], cut: 'user' });
     }
     for (const c of z.conditions[t.id] ?? []) {
       lines.push({
-        label: 'Zone condition',
+        label: 'Zone condition', rule: 'use',
         value: `${t.name} over ${c.measure === 'rooms' ? `${c.above} rooms` : m2(c.above)}: road ≥ ${c.minRoadM} m or a station within 500 m`,
         cite: [z.cite],
       });
