@@ -38,7 +38,8 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep }: SitePanel
               )}
               {site.roadsInside.map((r) => (
                 <li key={`${r.roadClass}-${r.name}`}>
-                  The plot runs onto {r.name ?? 'a road'} ({roadClassName(r.roadClass)}).
+                  The plot reaches {r.overlapM.toFixed(1)} m onto {r.name ?? 'a road'} ({roadClassName(r.roadClass)}, about {r.widthM} m wide).
+                  Move the boundary back to the road's edge.
                 </li>
               ))}
             </ul>
