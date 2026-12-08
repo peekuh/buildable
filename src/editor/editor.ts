@@ -1,6 +1,6 @@
 import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent, PointLike } from 'maplibre-gl';
-import { type CreatePlotEditor, type EdgeKind, type EditorState, type LngLat, type Plot, type PlotEditor, type PlotInput, edgeSetback } from './contract';
+import { type CreatePlotEditor, type DrawTool, type EdgeKind, type EditorState, type LngLat, type Plot, type PlotEditor, type PlotInput, edgeSetback } from './contract';
 import {
   type Controls,
   type Frame,
@@ -32,6 +32,7 @@ import { createContextMenu, createEdgePopup } from './edge-ui';
 const CLOSE_PX = 12; // click this near the first corner to close
 const NEAR_PX = 6; // a new corner may not sit closer than this to an existing one
 const TOUCH_PX = 1; // a new edge may not pass closer than this to an existing edge
+const MIN_RECT_PX = 8; // a smaller drag with the rectangle tool is a click, not a plot
 const VERTEX_HIT_PX = 9;
 const HANDLE_HIT_PX = 9;
 const EDGE_HIT_PX = 7;
@@ -115,6 +116,9 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   let cursor: LngLat | null = null;
   let rejection: Rejection | null = null;
   let closing = false;
+  let tool: DrawTool = 'polygon';
+  /** While a rectangle is being dragged out: where the press started, on screen. */
+  let rectStart: Vec | null = null;
   let hover: Hit | null = null;
   let drag: Drag | null = null;
   /** During a shape drag of a valid plot: the last mouse position that kept it valid. */
@@ -317,6 +321,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       blockedReason: drawing ? (rejection?.reason ?? null) : null,
       canUndo: drawing ? drawing.pts.length > 0 : past.length > 0,
       canRedo: !drawing && future.length > 0,
+      tool,
     };
   }
 
@@ -753,7 +758,18 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   }
 
   const onMove = (e: MapMouseEvent) => {
-    if (drawing) {
+    if (drawing && rectStart) {
+      const [x0, y0] = rectStart;
+      const [x1, y1] = pointOf(e);
+      drawing.pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]): LngLat => {
+        const ll = map.unproject([x, y]);
+        return [ll.lng, ll.lat];
+      });
+      // Preview as a closed outline.
+      cursor = drawing.pts[0];
+      closing = true;
+      update();
+    } else if (drawing) {
       evaluateDrawing(pointOf(e), lngLatOf(e));
       update();
     } else if (drag) {
@@ -770,6 +786,15 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   const onDown = (e: MapMouseEvent) => {
     if (drawing || e.originalEvent.button !== 0) return;
+    if (!plot && tool === 'rectangle') {
+      // Rectangle tool on the empty map: this press-and-drag draws the plot instead of panning.
+      e.preventDefault();
+      rectStart = pointOf(e);
+      drawing = { pts: [], previous: null };
+      window.addEventListener('mouseup', onRectUp, { once: true });
+      update();
+      return;
+    }
     // Any press closes the edge popup; a click on an edge (or its label) opens it again.
     if (selected) select(null);
     if (!plot) return;
@@ -812,6 +837,20 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     setCursor();
   };
 
+  const onRectUp = (e: MouseEvent) => {
+    if (!rectStart || !drawing) return;
+    const rect = canvas.getBoundingClientRect();
+    const dx = Math.abs(e.clientX - rect.left - rectStart[0]);
+    const dy = Math.abs(e.clientY - rect.top - rectStart[1]);
+    rectStart = null;
+    if (dx < MIN_RECT_PX || dy < MIN_RECT_PX || drawing.pts.length !== 4) {
+      editor.cancelDrawing();
+      return;
+    }
+    finishDrawing();
+    setCursor();
+  };
+
   const onUp = () => {
     if (!drag) return;
     const done = drag;
@@ -828,6 +867,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   const onClick = (e: MapMouseEvent) => {
     // With no plot, a click (not a drag, which pans) starts one at that point.
+    if (tool === 'rectangle') return;
     if (!drawing && !plot && e.originalEvent.button === 0) editor.startDrawing();
     if (!drawing) return;
     evaluateDrawing(pointOf(e), lngLatOf(e));
@@ -933,6 +973,13 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   // ------------------------------------------------------------------ public API
   const editor: PlotEditor = {
+    setTool(next) {
+      if (next === tool) return;
+      if (drawing) editor.cancelDrawing();
+      tool = next;
+      update();
+      setCursor();
+    },
     startDrawing() {
       if (drawing) return;
       drawing = { pts: [], previous: plot };
@@ -943,6 +990,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       setCursor();
     },
     cancelDrawing() {
+      rectStart = null;
       if (!drawing) return;
       plot = drawing.previous;
       drawing = null;

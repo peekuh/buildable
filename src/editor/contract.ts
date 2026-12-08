@@ -64,6 +64,9 @@ export interface PlotIssue {
 
 export type EditorMode = 'idle' | 'drawing' | 'editing';
 
+/** How a new plot is drawn: corner by corner, or as a rectangle dragged out on screen. */
+export type DrawTool = 'polygon' | 'rectangle';
+
 export interface EditorState {
   mode: EditorMode;
   plot: Plot | null;
@@ -74,6 +77,7 @@ export interface EditorState {
   blockedReason: string | null;
   canUndo: boolean;
   canRedo: boolean;
+  tool: DrawTool;
 }
 
 /**
@@ -89,6 +93,11 @@ export interface EditorState {
  * With no plot, a plain click on the map (not a drag, which pans) starts drawing at that point.
  */
 export interface PlotEditor {
+  /**
+   * Choose how the next plot is drawn. Polygon: clicks place corners (a drag pans). Rectangle: a
+   * press-and-drag on the empty map draws a rectangle aligned to the screen.
+   */
+  setTool(tool: DrawTool): void;
   /** Start drawing a new plot. Replaces the current plot (undoable). */
   startDrawing(): void;
   /** Abandon the in-progress drawing; the previous plot (if any) comes back. */

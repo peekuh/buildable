@@ -19,6 +19,7 @@ const EMPTY_STATE: EditorState = {
   blockedReason: null,
   canUndo: false,
   canRedo: false,
+  tool: 'polygon',
 };
 
 export function App() {
