@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FeatureCollection } from 'geojson';
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { GeoJSONSource, MapMouseEvent, Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, LngLat, PlotEditor } from '../editor';
 import { type SiteAnalysis, roadClassName } from './analyze';
 
@@ -23,8 +23,9 @@ interface Road {
 }
 
 /**
- * The roads along the plot, on the map: each one highlighted at its width, with a tag on the road
- * naming it and holding its width, editable in place (empty goes back to the estimate).
+ * The roads along the plot, on the map: each one highlighted at its width. Clicking a highlighted
+ * road opens a tag on it naming it and holding its width, editable in place (empty goes back to
+ * the estimate); a click anywhere else closes it.
  */
 export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null; editor: PlotEditor | null; state: EditorState; site: SiteAnalysis | null }) {
   const plot = state.mode === 'editing' && state.plot?.closed ? state.plot : null;
@@ -82,10 +83,23 @@ export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null
       type: 'FeatureCollection',
       features: roads
         .filter((r) => r.line.length > 1 && r.widthM)
-        .map((r) => ({ type: 'Feature', properties: { w: r.widthM }, geometry: { type: 'LineString', coordinates: r.line } })),
+        .map((r) => ({ type: 'Feature', properties: { w: r.widthM, edge: r.edge }, geometry: { type: 'LineString', coordinates: r.line } })),
     };
     source?.setData(data);
   }, [map, roads]);
+
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    const onClick = (e: MapMouseEvent) => {
+      const hit = map.getLayer(LAYER) ? map.queryRenderedFeatures(e.point, { layers: [LAYER] })[0] : undefined;
+      setOpen(hit ? Number(hit.properties.edge) : null);
+    };
+    map.on('click', onClick);
+    return () => {
+      map.off('click', onClick);
+    };
+  }, [map]);
 
   // Re-place the tags whenever the camera moves.
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -100,7 +114,7 @@ export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null
   if (!map || !editor || !roads.length) return null;
   return createPortal(
     <>
-      {roads.map((r) => {
+      {roads.filter((r) => r.edge === open).map((r) => {
         const p = map.project(r.anchor);
         return (
           <RoadTag
@@ -109,6 +123,7 @@ export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null
             x={p.x}
             y={p.y}
             onWidth={(m) => editor.setEdgeRoadWidth(r.edge, m)}
+            onClose={() => setOpen(null)}
           />
         );
       })}
@@ -117,7 +132,7 @@ export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null
   );
 }
 
-function RoadTag({ road: r, x, y, onWidth }: { road: Road; x: number; y: number; onWidth(m: number | null): void }) {
+function RoadTag({ road: r, x, y, onWidth, onClose }: { road: Road; x: number; y: number; onWidth(m: number | null): void; onClose(): void }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -148,7 +163,10 @@ function RoadTag({ road: r, x, y, onWidth }: { road: Road; x: number; y: number;
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit();
-            if (e.key === 'Escape') setEditing(false);
+            if (e.key === 'Escape') {
+              setEditing(false);
+              onClose();
+            }
             e.stopPropagation();
           }}
         />
