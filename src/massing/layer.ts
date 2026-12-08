@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { type CustomLayerInterface, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl';
 import type { LngLat } from '../editor';
 import type { Vec } from '../editor/geometry';
-import type { Block, BlockUse } from '../rules/engine';
+import type { Block, BlockUse, CutBlock } from '../rules/engine';
 
 const LAYER_ID = 'massing-3d';
 const MIN_ZOOM = 13; // below this the massing is a speck, and globe view needs another projection
@@ -12,6 +12,8 @@ export interface MassingScene {
   origin: LngLat;
   blocks: Block[];
   envelope: Block[];
+  /** The part of the space one rule removes, highlighted. */
+  cut: CutBlock[];
   useColor: string;
 }
 
@@ -25,6 +27,7 @@ const COLORS: Record<Exclude<BlockUse, 'use'>, string> = {
   parking: '#9aa3ad',
 };
 const ENVELOPE_COLOR = '#2f7fd8';
+const CUT_COLOR = '#f06a1d';
 
 /**
  * Draws a design's massing and the space the rules allow, in the map's own 3D scene (a three.js
@@ -87,12 +90,14 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     floorLines: new THREE.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.35 }),
     envelope: new THREE.MeshBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
     envelopeLines: new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.4, depthWrite: false }),
+    cut: new THREE.MeshBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }),
+    cutLines: new THREE.LineBasicMaterial({ color: CUT_COLOR, transparent: true, opacity: 0.9, depthWrite: false }),
   };
 
   return {
     update(next) {
       clear();
-      visible = !!next && (next.blocks.length > 0 || next.envelope.length > 0);
+      visible = !!next && (next.blocks.length > 0 || next.envelope.length > 0 || next.cut.length > 0);
       if (next) {
         const mc = MercatorCoordinate.fromLngLat(next.origin, 0);
         const s = mc.meterInMercatorCoordinateUnits();
@@ -125,6 +130,20 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
           lines.renderOrder = 2;
           group.add(lines);
         }
+        if (next.cut.length) {
+          const mesh = new THREE.Mesh(mergeGeometries(next.cut.map((b) => polygonPrism(b.polygons, b.z0, b.z1))), materials.cut);
+          mesh.renderOrder = 3;
+          group.add(mesh);
+          const outlines: number[] = [];
+          for (const b of next.cut) {
+            const rings = b.polygons.flat();
+            ringLines(outlines, rings, b.z0);
+            ringLines(outlines, rings, b.z1);
+          }
+          const lines = new THREE.LineSegments(lineGeometry(outlines), materials.cutLines);
+          lines.renderOrder = 4;
+          group.add(lines);
+        }
       }
       map.triggerRepaint();
     },
@@ -138,6 +157,18 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
 
 function prism(rings: Vec[][], z0: number, z1: number): THREE.BufferGeometry {
   const shapes = rings.map((ring) => new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x, y))));
+  const g = new THREE.ExtrudeGeometry(shapes, { depth: z1 - z0, bevelEnabled: false, steps: 1 });
+  g.translate(0, 0, z0);
+  return g;
+}
+
+/** Like `prism`, for polygons with holes (outer ring first). */
+function polygonPrism(polygons: Vec[][][], z0: number, z1: number): THREE.BufferGeometry {
+  const shapes = polygons.map(([outer, ...holes]) => {
+    const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
+    shape.holes = holes.map((h) => new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
+    return shape;
+  });
   const g = new THREE.ExtrudeGeometry(shapes, { depth: z1 - z0, bevelEnabled: false, steps: 1 });
   g.translate(0, 0, z0);
   return g;

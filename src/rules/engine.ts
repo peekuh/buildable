@@ -1,5 +1,6 @@
 import type { EdgeKind } from '../editor';
 import type { Controls, Vec } from '../editor/geometry';
+import { ringArea } from '../editor/setback';
 import {
   ASSUMED_ROAD_M,
   BUILDING_TYPES,
@@ -25,7 +26,7 @@ import {
   type Zone,
   type ZoneId,
 } from './data';
-import { type Slice, Slicer } from './slice';
+import { type Slice, Slicer, ringsDifference } from './slice';
 
 export interface EdgeInput {
   kind: EdgeKind;
@@ -69,6 +70,8 @@ export interface Check {
   status: CheckStatus;
   detail: string;
   cite: Cite[];
+  /** The part of the allowed space this check's rule removes, when it shapes it. */
+  cut?: CutId;
 }
 
 export type DesignId = 'A' | 'B';
@@ -79,6 +82,8 @@ export interface Design {
   summary: string;
   blocks: Block[];
   envelope: Block[];
+  /** What each shaping rule removes from this design's allowed space. */
+  cuts: Partial<Record<CutId, Cut>>;
   heightM: number;
   floorsAbove: number;
   /** Floors the rules allow before any cap the user set. */
@@ -102,6 +107,25 @@ export interface RuleLine {
   label: string;
   value: string;
   cite: Cite[];
+  cut?: CutId;
+}
+
+/** Rules that cut the allowed space: road and neighbour setbacks, the height plane, the 23 m cap, the user's own setbacks. */
+export type CutId = 'road' | 'neighbour' | 'plane' | 'cap' | 'user';
+
+export interface CutBlock {
+  z0: number;
+  z1: number;
+  /** Outer ring, then holes. */
+  polygons: Vec[][][];
+}
+
+/** What one rule removes from the allowed space, given all the others. */
+export interface Cut {
+  blocks: CutBlock[];
+  /** Removed from the ground floor, m². */
+  groundM2: number;
+  volumeM3: number;
 }
 
 export interface Evaluation {
@@ -198,14 +222,15 @@ class Designer {
   }
 
   /** Edge distances for a slice whose top is at `zTop`. */
-  distances(base: number[], zTop: number, extra: number): number[] {
+  distances(base: number[], zTop: number, extra: number, plane = true): number[] {
     return base.map((d, i) => {
       let out = d + extra;
-      if (this.main && this.main.edge === i) out = Math.max(out, zTop / 2 - this.main.widthM); // MR55 ข้อ 44
+      if (plane && this.main && this.main.edge === i) out = Math.max(out, zTop / 2 - this.main.widthM); // MR55 ข้อ 44
       return out;
     });
   }
 
+  /** Setback per edge: the legal one or the user's, whichever is larger. */
   baseDistances(regime: Regime): number[] {
     const legal = legalSetbacks(this.input.edges, this.roads, regime);
     return legal.map((d, i) => Math.max(d, this.input.edges[i].userSetbackM));
@@ -406,6 +431,55 @@ class Designer {
     return out;
   }
 
+  /**
+   * For each rule that shapes the allowed space, the part of the plot's volume it removes on its
+   * own, up to the envelope's top: the road and neighbour setbacks are strips along their edges,
+   * the height plane a wedge rising from the road, the 23 m cap the band above it (shown up to
+   * twice its height). Rules can overlap; each is shown in full, not just what the others missed.
+   */
+  cuts(regime: Regime, envelope: Block[]): Partial<Record<CutId, Cut>> {
+    const envTop = envelope.length ? envelope[envelope.length - 1].z1 : 0;
+    const legal = legalSetbacks(this.input.edges, this.roads, regime);
+    const isRoad = (i: number) => this.roads.some((r) => r.edge === i);
+    const zero = this.input.edges.map(() => 0);
+    const only: Record<CutId, number[] | null> = {
+      road: this.roads.length ? legal.map((d, i) => (isRoad(i) ? d : 0)) : null,
+      neighbour: this.roads.length < this.input.edges.length ? legal.map((d, i) => (isRoad(i) ? 0 : d)) : null,
+      plane: this.main ? zero : null,
+      cap: regime !== 'highRise' ? zero : null,
+      user: this.input.edges.some((e) => e.userSetbackM > 0) ? this.input.edges.map((e) => e.userSetbackM) : null,
+    };
+    const plot = this.slicer.slice(zero).rings;
+    const nothing: Vec[][] = [];
+    const out: Partial<Record<CutId, Cut>> = {};
+    for (const id of Object.keys(only) as CutId[]) {
+      const base = only[id];
+      if (!base) continue;
+      const [from, top] = id === 'cap' ? [HIGH_RISE_M, 2 * HIGH_RISE_M] : [0, envTop];
+      const blocks: CutBlock[] = [];
+      let groundM2 = 0;
+      let volumeM3 = 0;
+      let prevKept: Vec[][] | null = null;
+      for (let z = from; z < top; z += ENVELOPE_STEP_M) {
+        const z1 = Math.min(top, z + ENVELOPE_STEP_M);
+        const kept = id === 'cap' ? nothing : this.slicer.slice(this.distances(base, z1, 0, id === 'plane')).rings;
+        const last = blocks[blocks.length - 1];
+        if (last && kept === prevKept && last.z1 === z) last.z1 = z1;
+        else {
+          const polygons = kept.length ? ringsDifference(plot, kept) : plot.map((r) => [r]);
+          if (polygons.length) blocks.push({ z0: z, z1, polygons });
+        }
+        prevKept = kept;
+        const current = blocks[blocks.length - 1];
+        const area = current && current.z1 === z1 ? polygonsArea(current.polygons) : 0;
+        if (z === from) groundM2 = area;
+        volumeM3 += area * (z1 - z);
+      }
+      if (volumeM3 > 1) out[id] = { blocks, groundM2, volumeM3 };
+    }
+    return out;
+  }
+
   private describe(id: DesignId, regime: Regime, s: Stack | null, legal: Stack | null, floorCap: number | null): Design {
     const t = this.type;
     const plot = this.plotM2;
@@ -503,6 +577,7 @@ class Designer {
           status: 'pass',
           detail: `${m(height)} tall. Each point stays within 2 × its distance to the far side of ${roadName(far)} (${m(far.widthM, 0)} wide); upper floors step back from that edge where needed.`,
           cite: [{ source: 'mr55', clause: 'ข้อ 44, 46' }],
+          cut: 'plane',
         });
       }
       const legal = legalSetbacks(this.input.edges, this.roads, regime);
@@ -537,6 +612,7 @@ class Designer {
           status: height < HIGH_RISE_M && total < EXTRA_LARGE_M2 ? 'pass' : 'fail',
           detail: `${m(height)} (under 23 m) and ${m2(total)} (under 10,000 m²), so the high-rise rules don't apply.`,
           cite: [{ source: 'mr33', clause: 'ข้อ 1' }],
+          cut: 'cap',
         });
       }
       checks.push({
@@ -567,6 +643,7 @@ class Designer {
       });
     }
     const pass = checks.every((c) => c.status !== 'fail');
+    const envelope = this.envelope(regime);
     const summary = !s
       ? 'Does not fit'
       : `${s.floorsAbove} floors · ${m(height, 0)} · ${m2(total)} total${units != null ? ` · ${fmt(units)} ${t.unitWord}` : ''}`;
@@ -575,7 +652,8 @@ class Designer {
       name: highRise ? 'High-rise on a parking podium' : 'Mid-rise under 23 m',
       summary,
       blocks: s?.blocks ?? [],
-      envelope: this.envelope(regime),
+      envelope,
+      cuts: this.cuts(regime, envelope),
       heightM: height,
       floorsAbove: s?.floorsAbove ?? 0,
       legalFloors: legal?.floorsAbove ?? 0,
@@ -613,22 +691,36 @@ class Designer {
         label: 'Height',
         value: `≤ 2 × distance to the far side of ${r.name ?? `edge ${r.edge + 1}`} (${m(r.widthM, 0)}${r.source === 'entered' ? '' : `, ${r.source}`}): ${m(2 * r.widthM, 0)} at the road edge, rising 2 m per metre back`,
         cite: [{ source: 'mr55', clause: 'ข้อ 44' }],
+        cut: 'plane',
       });
     } else {
       lines.push({ label: 'Height', value: 'set by the road: mark the edge that faces a public road', cite: [{ source: 'mr55', clause: 'ข้อ 44' }] });
     }
-    for (const r of this.roads) {
+    if (this.roads.length) {
+      const per = this.roads.map(
+        (r) => `${m(roadSetback(r.widthM))} from ${r.name ?? `edge ${r.edge + 1}`} (${m(r.widthM, 0)} road${r.source === 'entered' ? '' : `, ${r.source}`})`,
+      );
       lines.push({
-        label: `Road setback, ${r.name ?? `edge ${r.edge + 1}`}`,
-        value: `${m(roadSetback(r.widthM))} (${m(r.widthM, 0)} road${r.source === 'entered' ? '' : `, ${r.source}`}); 6 m once high-rise`,
+        label: this.roads.length > 1 ? 'Road setbacks' : 'Road setback',
+        value: `${per.join('; ')}; 6 m once high-rise`,
         cite: [{ source: 'mr55', clause: 'ข้อ 41' }, { source: 'mr33', clause: 'ข้อ 4' }],
+        cut: 'road',
       });
     }
     lines.push(
-      { label: 'Neighbour setbacks', value: '2 m up to 9 m tall, 3 m up to 23 m, 6 m for high-rise (walls with windows)', cite: [{ source: 'mr55', clause: 'ข้อ 50' }, { source: 'mr33', clause: 'ข้อ 4' }] },
+      {
+        label: 'Neighbour setbacks',
+        value: '2 m up to 9 m tall, 3 m up to 23 m, 6 m for high-rise (walls with windows)',
+        cite: [{ source: 'mr55', clause: 'ข้อ 50' }, { source: 'mr33', clause: 'ข้อ 4' }],
+        cut: 'neighbour',
+      },
       { label: 'High-rise', value: '≥ 23 m or ≥ 10,000 m²: 12 m of frontage on a road ≥ 10 m wide, 6 m fire access all round, FAR ≤ 10', cite: [{ source: 'mr33', clause: 'ข้อ 1–5' }] },
+      { label: 'Mid-rise cap (design B)', value: 'kept under 23 m and 10,000 m² so the high-rise rules don’t apply', cite: [{ source: 'mr33', clause: 'ข้อ 1' }], cut: 'cap' },
       { label: 'Parking', value: parkingRate(t), cite: [t.parkingCite] },
     );
+    if (this.input.edges.some((e) => e.userSetbackM > 0)) {
+      lines.push({ label: 'Your own setbacks', value: 'from the plot editor, applied wherever larger than the legal ones', cite: [], cut: 'user' });
+    }
     for (const c of z.conditions[t.id] ?? []) {
       lines.push({
         label: 'Zone condition',
@@ -661,6 +753,10 @@ function parkingRate(t: BuildingType): string {
   if (p.kind === 'perUnit') return `1 per unit of ${p.minUnitM2} m² or more; ${large}`;
   if (p.kind === 'perArea') return `1 per ${p.m2} m² from ${p.fromM2} m²; ${large}`;
   return `1 per ${p.m2PerSpace} m² of hall; ${large}`;
+}
+
+function polygonsArea(polygons: Vec[][][]): number {
+  return polygons.reduce((s, [outer, ...holes]) => s + Math.abs(ringArea(outer)) - holes.reduce((h, r) => h + Math.abs(ringArea(r)), 0), 0);
 }
 
 function conditionMet(c: UseCondition, roadM: number, nearStation: boolean): boolean {

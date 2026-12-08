@@ -5,7 +5,7 @@ import { edgeLength, localPlot } from '../editor/geometry';
 import { type MassingLayer, createMassingLayer } from '../massing/layer';
 import type { SiteAnalysis } from '../site/analyze';
 import { ASSUMED_ROAD_M, type BuildingTypeId, type ZoneId } from './data';
-import type { DesignId, EdgeInput, Evaluation, RulesInput } from './engine';
+import type { CutId, DesignId, EdgeInput, Evaluation, RulesInput } from './engine';
 import type { WorkerRequest, WorkerResponse } from './worker';
 
 export const STATION_RADIUS_M = 500;
@@ -19,9 +19,12 @@ export interface RuleChoices {
   showEnvelope: boolean;
   /** The user's floor cap per design; absent means as tall as the rules allow. */
   maxFloors: Partial<Record<DesignId, number>>;
+  /** The rule whose cut of the allowed space is pinned in 3D, and the one being hovered. */
+  cut: CutId | null;
+  previewCut: CutId | null;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {} };
+export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -138,15 +141,22 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
     };
   }, [map, editor]);
 
+  const shownCut = choices.previewCut ?? choices.cut;
   useEffect(() => {
     if (!layerReady) return;
     const design = result?.evaluation.designs.find((d) => d.id === choices.design) ?? null;
     layerRef.current?.update(
       result && design
-        ? { origin: result.origin, blocks: design.blocks, envelope: choices.showEnvelope ? design.envelope : [], useColor: TYPE_COLORS[choices.type] }
+        ? {
+            origin: result.origin,
+            blocks: design.blocks,
+            envelope: choices.showEnvelope ? design.envelope : [],
+            cut: shownCut ? (design.cuts[shownCut]?.blocks ?? []) : [],
+            useColor: TYPE_COLORS[choices.type],
+          }
         : null,
     );
-  }, [layerReady, result, choices.design, choices.showEnvelope, choices.type]);
+  }, [layerReady, result, choices.design, choices.showEnvelope, choices.type, shownCut]);
 
   return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot, nearStation, stationFound };
 }

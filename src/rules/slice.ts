@@ -1,4 +1,16 @@
-import { EndType, FillRule, JoinType, differenceD, inflatePathsD, unionD, type PathD } from 'clipper2-ts';
+import {
+  ClipType,
+  EndType,
+  FillRule,
+  JoinType,
+  PolyTreeD,
+  booleanOpDWithPolyTree,
+  differenceD,
+  inflatePathsD,
+  unionD,
+  type PathD,
+  type PolyPathD,
+} from 'clipper2-ts';
 import { type Controls, type Vec, densifyEdge, outline } from '../editor/geometry';
 import { ringArea } from '../editor/setback';
 
@@ -54,4 +66,27 @@ export class Slicer {
     this.cache.set(key, out);
     return out;
   }
+}
+
+/**
+ * The part of `outer` that `inner` doesn't cover, as polygons (outer ring, then holes): a setback
+ * band around the plot is a ring with a hole, which outer rings alone can't describe.
+ */
+export function ringsDifference(outer: Vec[][], inner: Vec[][]): Vec[][][] {
+  const toPaths = (rings: Vec[][]): PathD[] => rings.map((r) => r.map(([x, y]) => ({ x, y })));
+  const toRing = (path: PathD | null | undefined): Vec[] => (path ?? []).map((p): Vec => [p.x, p.y]);
+  const tree = new PolyTreeD();
+  booleanOpDWithPolyTree(ClipType.Difference, toPaths(outer), toPaths(inner), tree, FillRule.NonZero, PRECISION);
+  const out: Vec[][][] = [];
+  const collect = (node: PolyPathD) => {
+    const polygon = [toRing(node.poly)];
+    for (let i = 0; i < node.count; i++) {
+      const hole = node.child(i);
+      polygon.push(toRing(hole.poly));
+      for (let j = 0; j < hole.count; j++) collect(hole.child(j));
+    }
+    if (polygon[0].length >= 3 && Math.abs(ringArea(polygon[0])) > 0.05) out.push(polygon);
+  };
+  for (let i = 0; i < tree.count; i++) collect(tree.child(i));
+  return out;
 }

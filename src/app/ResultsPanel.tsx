@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { BUILDING_TYPES, type BuildingTypeId, type Cite, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
-import type { Design, DesignId, Evaluation } from '../rules/engine';
+import { BUILDING_TYPES, type BuildingTypeId, type Cite, PARKING_SPACE_M2, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
+import type { CutId, Design, DesignId, Evaluation } from '../rules/engine';
 import { type RuleChoices, STATION_RADIUS_M, TYPE_COLORS } from '../rules/useRules';
 import type { Station } from '../site/analyze';
 
@@ -104,6 +104,10 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
                   onSelect={() => onChange({ design: d.id })}
                   onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })}
                   unitWord={evaluation.type.unitWord}
+                  typeName={evaluation.type.name}
+                  plotAreaM2={evaluation.plotAreaM2}
+                  choices={choices}
+                  onChange={onChange}
                 />
               ))}
             </div>
@@ -116,12 +120,16 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
             <div className="card-heading">
               <h2 id="rules-heading">Rules that apply</h2>
             </div>
+            <p className="field-note">“Show in 3D” highlights in orange the space a rule takes away from the plot, on design {choices.design}.</p>
             <dl className="rule-list">
               {evaluation.rules.map((r) => (
                 <div key={r.label + r.value} className="rule-row">
                   <dt>{r.label}</dt>
                   <dd>
                     {r.value} <Cites cite={r.cite} />
+                    {r.cut && (
+                      <CutToggle cutId={r.cut} design={evaluation.designs.find((d) => d.id === choices.design)!} choices={choices} onChange={onChange} />
+                    )}
                   </dd>
                 </div>
               ))}
@@ -157,9 +165,13 @@ interface DesignCardProps {
   onSelect: () => void;
   onFloorCap: (cap: number | null) => void;
   unitWord: string | null;
+  typeName: string;
+  plotAreaM2: number;
+  choices: RuleChoices;
+  onChange: (next: Partial<RuleChoices>) => void;
 }
 
-function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord }: DesignCardProps) {
+function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeName, plotAreaM2, choices, onChange }: DesignCardProps) {
   const fails = d.checks.filter((c) => c.status === 'fail').length;
   return (
     <article className={selected ? 'design is-selected' : 'design'}>
@@ -203,6 +215,7 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord }: Des
         </dl>
       )}
       {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
+      {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
       {selected && (
         <ul className="checklist">
           {d.checks.map((c, i) => (
@@ -214,6 +227,7 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord }: Des
                 <strong>{c.label}</strong>
                 <p>
                   {c.detail} <Cites cite={c.cite} />
+                  {c.cut && <CutToggle cutId={c.cut} design={d} choices={choices} onChange={onChange} />}
                 </p>
               </div>
             </li>
@@ -221,6 +235,90 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord }: Des
         </ul>
       )}
     </article>
+  );
+}
+
+/**
+ * Highlights in 3D the space one rule removes from the plot. Hover previews it; a click pins it.
+ */
+function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design: Design; choices: RuleChoices; onChange: (next: Partial<RuleChoices>) => void }) {
+  const cut = design.cuts[cutId];
+  if (!cut) {
+    return <span className="cut-none">{cutId === 'cap' && design.id === 'A' ? 'Applies to design B' : `No effect on design ${design.id}`}</span>;
+  }
+  const pinned = choices.cut === cutId;
+  const amount =
+    cutId === 'cap' ? `the space above 23 m` : cutId === 'plane' ? `${fmt(cut.volumeM3)} m³ by the road` : `${fmt(cut.groundM2)} m² of ground`;
+  return (
+    <button
+      type="button"
+      className={pinned ? 'cut-toggle is-on' : 'cut-toggle'}
+      aria-pressed={pinned}
+      onMouseEnter={() => onChange({ previewCut: cutId })}
+      onMouseLeave={() => onChange({ previewCut: null })}
+      onFocus={() => onChange({ previewCut: cutId })}
+      onBlur={() => onChange({ previewCut: null })}
+      onClick={() => onChange({ cut: pinned ? null : cutId })}
+    >
+      <span className="cut-swatch" />
+      {pinned ? 'Shown' : 'Show in 3D'} · takes {amount}
+    </button>
+  );
+}
+
+/** Every floor with its area, summed: the totals in the card add up from here. */
+function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; typeName: string; plotAreaM2: number }) {
+  let floor = 1;
+  const rows = d.blocks.map((b, i) => {
+    const from = floor;
+    floor += b.floors;
+    const use = b.use === 'ground' ? 'Ground floor' : b.use === 'parking' ? 'Parking' : typeName;
+    const spaces = b.use === 'parking' ? Math.floor(b.areaM2 / PARKING_SPACE_M2) * b.floors : null;
+    return { key: i, floors: b.floors === 1 ? `${from}` : `${from}–${from + b.floors - 1}`, use, per: b.areaM2, count: b.floors, sub: b.areaM2 * b.floors, spaces };
+  });
+  const sum = rows.reduce((s, r) => s + r.sub, 0);
+  return (
+    <details className="schedule">
+      <summary>Floor schedule · {d.floorsAbove} floors add up to {fmt(sum)} m²</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Floor</th>
+            <th>Use</th>
+            <th>Each</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td>{r.floors}</td>
+              <td>
+                {r.use}
+                {r.spaces != null && <span className="schedule-sub"> · {fmt(r.spaces)} spaces</span>}
+              </td>
+              <td>
+                {r.count > 1 ? `${r.count} × ` : ''}
+                {fmt(r.per)}
+              </td>
+              <td>{fmt(r.sub)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={3}>Total floor area</td>
+            <td>{fmt(sum)}</td>
+          </tr>
+          <tr>
+            <td colSpan={3}>
+              ÷ plot {fmt(plotAreaM2)} m² = floor area ratio
+            </td>
+            <td>{fmt(sum / plotAreaM2, 2)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </details>
   );
 }
 

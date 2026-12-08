@@ -1032,3 +1032,88 @@ ul {
 .empty-note.is-error {
   color: var(--danger);
 }
+
+.cut-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding: 2px 8px;
+  border: 1px solid #f6c4a5;
+  border-radius: 999px;
+  background: #fff4ec;
+  color: #9a3d0b;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cut-toggle:hover,
+.cut-toggle:focus-visible,
+.cut-toggle.is-on {
+  border-color: #f06a1d;
+  background: #fde3d2;
+}
+
+.cut-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #f06a1d;
+  opacity: 0.7;
+}
+
+.cut-none {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.schedule {
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.schedule summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.schedule table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule th,
+.schedule td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+.schedule th:nth-child(2),
+.schedule td:nth-child(2),
+.schedule th:first-child,
+.schedule td:first-child {
+  text-align: left;
+}
+
+.schedule th {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.schedule tfoot td {
+  font-weight: 600;
+  border-bottom: 0;
+}
+
+.schedule-sub {
+  color: var(--muted);
+  font-size: 11px;
+}
