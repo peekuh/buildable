@@ -54,7 +54,6 @@ export function App() {
       <aside className="panel">
         <header className="brand">
           <h1>Buildable</h1>
-          <p>Draw a land plot on a real Bangkok map.</p>
         </header>
 
         <SearchBox onPick={handlePlacePick} />

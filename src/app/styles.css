@@ -81,12 +81,6 @@ ul {
   line-height: 1.1;
 }
 
-.brand p {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--muted);
-}
 
 .brand::before {
   content: '';
@@ -1146,10 +1140,6 @@ ul {
   font-size: 11px;
 }
 
-.shortcut-note {
-  font-size: 11px;
-  color: var(--muted);
-}
 
 .badge.is-danger {
   background: var(--danger-soft);

@@ -29,7 +29,6 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
           Clear plot
         </button>
       </div>
-      <p className="shortcut-note">Undo Ctrl+Z · Redo Ctrl+Y</p>
 
       {state.mode === 'drawing' && state.blockedReason !== null && (
         <p className="blocked" role="status">

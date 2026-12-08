@@ -111,15 +111,13 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
       </section>
 
       {!evaluation ? (
-        <section className="card">
-          <p className={error ? 'empty-note is-error' : 'empty-note'}>
-            {error
-              ? `Couldn't work out the designs for this plot: ${error}`
-              : hasPlot
-                ? 'Working out the rules and designs…'
-                : 'Draw a plot to see the rules that apply and the designs that fit.'}
-          </p>
-        </section>
+        (error || hasPlot) && (
+          <section className="card">
+            <p className={error ? 'empty-note is-error' : 'empty-note'}>
+              {error ? `Couldn't work out the designs for this plot: ${error}` : 'Working out the rules and designs…'}
+            </p>
+          </section>
+        )
       ) : (
         <>
           <section className="card" aria-labelledby="designs-heading">
