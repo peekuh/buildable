@@ -9,6 +9,8 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
     "cavalier-contours-js": "0.1.1",
     "class-variance-authority": "^0.7.1",
     "clipper2-ts": "3.0.0",
