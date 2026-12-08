@@ -119,6 +119,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   let tool: DrawTool = 'polygon';
   /** While a rectangle is being dragged out: where the press started, on screen. */
   let rectStart: Vec | null = null;
+  /** Space held: every press pans the map, whatever the tool (as in Figma). */
+  let spaceDown = false;
   let hover: Hit | null = null;
   let drag: Drag | null = null;
   /** During a shape drag of a valid plot: the last mouse position that kept it valid. */
@@ -751,7 +753,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   function setCursor() {
     // A crosshair whenever nothing more specific applies: a click drops a corner, a drag pans.
     let c = 'crosshair';
-    if (drag) c = drag.kind === 'body' ? 'grabbing' : 'move';
+    if (spaceDown) c = 'grab';
+    else if (drag) c = drag.kind === 'body' ? 'grabbing' : 'move';
     else if (drawing) c = rejection ? 'not-allowed' : closing ? 'pointer' : 'crosshair';
     else if (hover) c = hover.kind === 'body' ? 'grab' : hover.kind === 'edge' || hover.kind === 'edge-kind' ? 'pointer' : 'move';
     canvas.style.cursor = c;
@@ -785,7 +788,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   };
 
   const onDown = (e: MapMouseEvent) => {
-    if (drawing || e.originalEvent.button !== 0) return;
+    if (spaceDown || drawing || e.originalEvent.button !== 0) return;
     if (!plot && tool === 'rectangle') {
       // Rectangle tool on the empty map: this press-and-drag draws the plot instead of panning.
       e.preventDefault();
@@ -867,7 +870,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
 
   const onClick = (e: MapMouseEvent) => {
     // With no plot, a click (not a drag, which pans) starts one at that point.
-    if (tool === 'rectangle') return;
+    if (spaceDown || tool === 'rectangle') return;
     if (!drawing && !plot && e.originalEvent.button === 0) editor.startDrawing();
     if (!drawing) return;
     evaluateDrawing(pointOf(e), lngLatOf(e));
@@ -927,6 +930,14 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!spaceDown) {
+        spaceDown = true;
+        setCursor();
+      }
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -973,6 +984,13 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
   canvas.addEventListener('mouseleave', onLeave);
   setCursor();
   window.addEventListener('keydown', onKey);
+  const releaseSpace = (e: KeyboardEvent | FocusEvent) => {
+    if (e instanceof KeyboardEvent && e.code !== 'Space') return;
+    spaceDown = false;
+    setCursor();
+  };
+  window.addEventListener('keyup', releaseSpace);
+  window.addEventListener('blur', releaseSpace);
 
   // ------------------------------------------------------------------ public API
   const editor: PlotEditor = {
@@ -1122,6 +1140,8 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       map.off('move', onPan);
       canvas.removeEventListener('mouseleave', onLeave);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', releaseSpace);
+      window.removeEventListener('blur', releaseSpace);
       window.removeEventListener('mouseup', onUp);
       popup.destroy();
       menu.close();
