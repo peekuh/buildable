@@ -756,7 +756,7 @@ class Designer {
       : `${s.floorsAbove} floors · ${m(height, 0)} · ${m2(total)} total${units != null ? ` · ${fmt(units)} ${t.unitWord}` : ''}`;
     return {
       id,
-      name: highRise ? 'High-rise on a parking podium' : 'Mid-rise under 23 m',
+      name: highRise ? 'High-rise' : 'Mid-rise',
       summary,
       blocks: s?.blocks ?? [],
       envelope,

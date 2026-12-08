@@ -3,7 +3,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -25,48 +24,50 @@ interface Props {
 
 const MIN_PLATE_SLIDER_M2 = 300;
 
-/** The designs the rules allow, with their stats and the controls that resize them. */
-export function ResultsPanel({ evaluation, choices, onChange, computeMs, error, hasPlot }: Props) {
-  return (
-    <Card size="sm" className="flex w-full flex-col gap-2 bg-card/90 p-2.5 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium">Designs</span>
-        {evaluation && (
-          <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
-            Allowed space
-            <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
-          </Label>
-        )}
-      </div>
+const CARD = 'bg-card/90 shadow-lg shadow-black/30 ring-foreground/15 backdrop-blur-md';
 
-      {evaluation ? (
-        <ScrollArea className="max-h-[calc(100dvh-7rem)]">
-          <div className="flex flex-col gap-2 pr-1.5">
-            {evaluation.designs.map((d) => (
-              <DesignBlock
-                key={d.id}
-                design={d}
-                selected={choices.design === d.id}
-                onSelect={() => onChange({ design: d.id })}
-                onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })}
+/**
+ * The two designs side by side as compact tiles (pick one), and below them one card for the
+ * picked design: its remaining figures, the controls that resize it, and its floor schedule.
+ * Only the picked design expands, so neither tile is pushed around.
+ */
+export function ResultsPanel({ evaluation, choices, onChange, computeMs, error, hasPlot }: Props) {
+  if (!evaluation) {
+    return (
+      <Card size="sm" className={cn('w-full p-2.5', CARD)}>
+        <p className={cn('px-0.5 text-[11px]', error ? 'text-destructive' : 'text-muted-foreground')}>
+          {error ? `Couldn't work out the designs: ${error}` : hasPlot ? 'Working out the designs…' : choices.type ? 'Draw a plot to see the designs.' : 'Pick a building type in the dock.'}
+        </p>
+      </Card>
+    );
+  }
+  const picked = evaluation.designs.find((d) => d.id === choices.design) ?? evaluation.designs[0];
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="grid grid-cols-2 gap-2">
+        {evaluation.designs.map((d) => (
+          <DesignTile key={d.id} design={d} selected={d.id === picked.id} onSelect={() => onChange({ design: d.id })} />
+        ))}
+      </div>
+      {picked && (
+        <Card size="sm" className={cn('w-full gap-0 p-0', CARD)}>
+          <div className="flex max-h-[calc(100dvh-17rem)] flex-col gap-2.5 overflow-x-hidden overflow-y-auto overscroll-contain p-2.5">
+              <PickedDesign
+                design={picked}
                 unitWord={evaluation.type.unitWord}
                 typeName={evaluation.type.name}
                 plotAreaM2={evaluation.plotAreaM2}
                 choices={choices}
                 onChange={onChange}
               />
-            ))}
-            <p className="px-0.5 text-[11px] text-muted-foreground tabular-nums">
-              Plot {formatNumber(evaluation.plotAreaM2)} m² · {formatNumber(computeMs)} ms
-            </p>
+              <p className="text-[10px] text-muted-foreground tabular-nums">
+                Plot {formatNumber(evaluation.plotAreaM2)} m² · {formatNumber(computeMs)} ms
+              </p>
           </div>
-        </ScrollArea>
-      ) : (
-        <p className={cn('px-0.5 text-[11px]', error ? 'text-destructive' : 'text-muted-foreground')}>
-          {error ? `Couldn't work out the designs: ${error}` : hasPlot ? 'Working out the designs…' : choices.type ? 'Draw a plot to see the designs.' : 'Pick a building type in the dock.'}
-        </p>
+        </Card>
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -77,11 +78,50 @@ function withCap(caps: RuleChoices['maxFloors'], id: DesignId, cap: number | nul
   return next;
 }
 
-interface DesignBlockProps {
+/** One design at a glance: name, verdict, and the three numbers that size it. */
+function DesignTile({ design: d, selected, onSelect }: { design: Design; selected: boolean; onSelect(): void }) {
+  const fails = d.checks.filter((c) => c.status === 'fail').length;
+  const stats = [
+    { label: 'Height', value: `${formatNumber(d.heightM, 1)} m` },
+    { label: 'Floors', value: String(d.floorsAbove) },
+    { label: 'FAR', value: formatNumber(d.far, 2) },
+  ];
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        'flex flex-col gap-2 rounded-xl p-2.5 text-left ring-1 transition-[transform,background-color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]',
+        CARD,
+        selected ? 'bg-secondary/95 ring-foreground/40' : 'hover:bg-card',
+      )}
+    >
+      <span className="flex items-center gap-1.5 text-xs font-medium">
+        <span className="grid size-4 shrink-0 place-items-center rounded-sm bg-background/60 text-[10px] text-muted-foreground">{d.id}</span>
+        <span className="truncate">{d.name}</span>
+        <Badge variant={d.pass ? 'secondary' : 'destructive'} className="ml-auto px-1.5">
+          {d.pass ? 'Pass' : `${fails} fail${fails === 1 ? '' : 's'}`}
+        </Badge>
+      </span>
+      {d.blocks.length > 0 ? (
+        <span className="flex flex-col gap-0.5 text-[11px]">
+          {stats.map((s) => (
+            <span key={s.label} className="flex items-baseline justify-between gap-2">
+              <span className="text-muted-foreground">{s.label}</span>
+              <span className="tabular-nums">{s.value}</span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="text-[11px] text-muted-foreground">Doesn't fit</span>
+      )}
+    </button>
+  );
+}
+
+interface PickedDesignProps {
   design: Design;
-  selected: boolean;
-  onSelect: () => void;
-  onFloorCap: (cap: number | null) => void;
   unitWord: string | null;
   typeName: string;
   plotAreaM2: number;
@@ -89,55 +129,41 @@ interface DesignBlockProps {
   onChange: (next: Partial<RuleChoices>) => void;
 }
 
-function DesignBlock({ design: d, selected, onSelect, onFloorCap, unitWord, typeName, plotAreaM2, choices, onChange }: DesignBlockProps) {
-  const fails = d.checks.filter((c) => c.status === 'fail').length;
+/** The picked design's remaining figures, its height and tower controls, and its floor schedule. */
+function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange }: PickedDesignProps) {
   const stats = [
-    { label: 'Height', value: `${formatNumber(d.heightM, 1)} m` },
-    { label: 'Floors', value: String(d.floorsAbove) },
     { label: 'Floor area', value: `${formatNumber(d.totalM2)} m²` },
-    { label: 'FAR', value: formatNumber(d.far, 2) },
-    ...(d.units != null ? [{ label: unitWord ?? 'Units', value: formatNumber(d.units) }] : []),
-    { label: 'Parking', value: `${formatNumber(d.parkingProvided)} / ${formatNumber(d.parkingRequired)}` },
     { label: 'Top floor', value: `${formatNumber(d.blocks[d.blocks.length - 1]?.areaM2 ?? 0)} m²` },
+    ...(d.units != null ? [{ label: unitWord ? unitWord[0].toUpperCase() + unitWord.slice(1) : 'Units', value: formatNumber(d.units) }] : []),
+    { label: 'Parking', value: `${formatNumber(d.parkingProvided)} / ${formatNumber(d.parkingRequired)}` },
   ];
-
   return (
-    <div className="flex flex-col gap-1.5">
-      <Button
-        variant={selected ? 'secondary' : 'outline'}
-        size="sm"
-        aria-pressed={selected}
-        onClick={onSelect}
-        className={cn(
-          'h-auto w-full flex-col items-stretch gap-1.5 px-2 py-1.5 text-left whitespace-normal active:scale-[0.99]',
-          selected && 'ring-1 ring-ring/40',
-        )}
-      >
-        <span className="flex items-center gap-1.5 text-xs font-medium">
-          <span className="grid size-4 shrink-0 place-items-center rounded-sm bg-background/60 text-[10px]">{d.id}</span>
-          <span className="truncate">{d.name}</span>
-          <Badge variant={d.pass ? 'secondary' : 'destructive'} className="ml-auto">
-            {d.pass ? 'Passes' : `${fails} fail${fails === 1 ? '' : 's'}`}
-          </Badge>
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium">
+          {d.id} · {d.name}
         </span>
-        {d.blocks.length > 0 && (
-          <span className="grid grid-cols-2 gap-x-3 text-[11px]">
-            {stats.map((s) => (
-              <span key={s.label} className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-muted-foreground">{s.label}</span>
-                <span className="tabular-nums">{s.value}</span>
-              </span>
-            ))}
-          </span>
-        )}
-      </Button>
-
-      {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
-      {selected && d.id === 'A' && d.blocks.length > 0 && (
+        <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
+          Allowed space
+          <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
+        </Label>
+      </div>
+      {d.blocks.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
+          {stats.map((s) => (
+            <span key={s.label} className="flex items-baseline justify-between gap-2">
+              <span className="truncate text-muted-foreground">{s.label}</span>
+              <span className="tabular-nums">{s.value}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })} />}
+      {d.id === 'A' && d.blocks.length > 0 && (
         <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
-      {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
-    </div>
+      {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
+    </>
   );
 }
 
@@ -154,7 +180,7 @@ function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; ty
   const sum = rows.reduce((s, r) => s + r.sub, 0);
 
   return (
-    <details className="px-0.5">
+    <details>
       <summary className="cursor-pointer text-[11px] text-muted-foreground select-none">
         Floor schedule · {d.floorsAbove} floors, {formatNumber(sum)} m²
       </summary>
@@ -216,7 +242,7 @@ function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (c
   const current = Math.min(value, d.legalFloors);
 
   return (
-    <div className="flex flex-col gap-1 px-2">
+    <div className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between text-[11px]">
         <span className="text-muted-foreground">Floors</span>
         <span className="tabular-nums">
@@ -260,7 +286,7 @@ function PlateSlider({ design: d, chosen, onChange }: { design: Design; chosen: 
   }, [shown, dragging]);
 
   return (
-    <div className="flex flex-col gap-1 px-2">
+    <div className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between text-[11px]">
         <span className="text-muted-foreground">Tower base</span>
         <span className="tabular-nums">{formatNumber(value)} m²</span>
