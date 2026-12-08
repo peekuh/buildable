@@ -22,9 +22,11 @@ export interface RuleChoices {
   /** The rule whose cut of the allowed space is pinned in 3D, and the one being hovered. */
   cut: CutId | null;
   previewCut: CutId | null;
+  /** Design A's tower floor plate chosen by the user, m²; null uses the type's typical size. */
+  towerPlateM2: number | null;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null };
+export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -122,10 +124,10 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         lengthM: edgeLength(a, b, controls[i] ?? null),
       };
     });
-    const job = { input: { pts, controls, edges, zone: choices.zone, type: choices.type, nearStation, maxFloors: choices.maxFloors }, origin: frame.origin };
+    const job = { input: { pts, controls, edges, zone: choices.zone, type: choices.type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2 }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
-  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors]);
+  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2]);
 
   // The massing layer goes on top of the editor's layers, so it must be added after them.
   const layerRef = useRef<MassingLayer | null>(null);

@@ -49,6 +49,8 @@ export interface RulesInput {
   nearStation: boolean;
   /** Most floors (ground and parking included) the user wants per design; absent means no cap. */
   maxFloors: Partial<Record<DesignId, number>>;
+  /** Target tower floor plate for design A, m²; null uses the building type's typical size. */
+  towerPlateM2: number | null;
 }
 
 export type BlockUse = 'ground' | 'parking' | 'use';
@@ -90,6 +92,8 @@ export interface Design {
   floorsAbove: number;
   /** Floors the rules allow before any cap the user set. */
   legalFloors: number;
+  /** Design A's target tower floor plate, m² (null when it has none: retail fills the podium). */
+  towerPlateM2: number | null;
   /** The user's cap, when it is lower than the legal floor count. */
   floorCap: number | null;
   parkingFloors: number;
@@ -298,8 +302,9 @@ class Designer {
 
     // Tower plate: smallest extra inset that brings the plate down to the type's size.
     let towerExtra = 0;
-    if (highRise && Number.isFinite(t.towerPlateM2)) {
-      while (towerExtra < 60 && this.slicer.slice(this.distances(base, 0, inset + towerExtra)).areaM2 > t.towerPlateM2) towerExtra += 1;
+    const plateTarget = this.input.towerPlateM2 ?? t.towerPlateM2;
+    if (highRise && Number.isFinite(plateTarget)) {
+      while (towerExtra < 60 && this.slicer.slice(this.distances(base, 0, inset + towerExtra)).areaM2 > plateTarget) towerExtra += 1;
     }
 
     // One stack with a given number of parking floors; 'full' when they don't fit, 'invalid' when
@@ -411,7 +416,12 @@ class Designer {
 
   private search(id: DesignId, regime: Regime, floorCap: number): Stack | null {
     let best: Stack | null = null;
-    const score = (s: Stack) => (s.parkingProvided >= s.parkingRequired ? 1e9 : 0) + s.usableM2;
+    // With a tower floor size chosen, the closest tower comes first, then the most floor area;
+    // otherwise the trims of the podium would quietly undo a wide tower.
+    const target = id === 'A' ? this.input.towerPlateM2 : null;
+    const towerPlate = (s: Stack) => s.blocks.reduce((mx, b) => (b.use === 'use' ? Math.max(mx, b.areaM2) : mx), 0);
+    const score = (s: Stack) =>
+      (s.parkingProvided >= s.parkingRequired ? 1e12 : 0) + (target != null ? -Math.abs(towerPlate(s) - target) * 1e4 : 0) + s.usableM2;
     for (const inset of TRIAL_INSETS) {
       const s = this.stack(id, regime, inset, floorCap);
       if (s && (!best || score(s) > score(best) + 0.5)) best = s;
@@ -670,6 +680,15 @@ class Designer {
         cite: [],
       });
     }
+    if (s && highRise && this.input.towerPlateM2 != null) {
+      const typical = Number.isFinite(t.towerPlateM2) ? `${m2(t.towerPlateM2)} is typical for ${t.name.toLowerCase()}` : `${t.name} usually fills the podium`;
+      checks.push({
+        label: 'Tower floor size set by you',
+        status: 'info',
+        detail: `Aiming for ${m2(this.input.towerPlateM2)} per tower floor (${typical}). Bigger floors use the same floor area in fewer storeys; the floor area ratio still caps the total.`,
+        cite: [],
+      });
+    }
     const pass = checks.every((c) => c.status !== 'fail');
     const envelope = this.envelope(regime);
     const summary = !s
@@ -685,6 +704,7 @@ class Designer {
       heightM: height,
       floorsAbove: s?.floorsAbove ?? 0,
       legalFloors: legal?.floorsAbove ?? 0,
+      towerPlateM2: highRise ? (this.input.towerPlateM2 ?? (Number.isFinite(t.towerPlateM2) ? t.towerPlateM2 : null)) : null,
       floorCap,
       parkingFloors: s?.parkingFloors ?? 0,
       totalM2: total,

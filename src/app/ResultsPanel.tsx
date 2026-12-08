@@ -46,7 +46,7 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
               role="radio"
               aria-checked={choices.type === id}
               className={choices.type === id ? 'type-option is-active' : 'type-option'}
-              onClick={() => onChange({ type: id })}
+              onClick={() => onChange({ type: id, towerPlateM2: null })}
             >
               <span className="type-swatch" style={{ background: TYPE_COLORS[id] }} />
               {BUILDING_TYPES[id].name}
@@ -216,6 +216,9 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeN
         </dl>
       )}
       {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
+      {selected && d.id === 'A' && d.blocks.length > 0 && (
+        <PlateSlider design={d} chosen={choices.towerPlateM2} typeName={typeName} onChange={(v) => onChange({ towerPlateM2: v })} />
+      )}
       {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
       {selected && (
         <ul className="checklist">
@@ -378,3 +381,54 @@ function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (c
     </div>
   );
 }
+
+/**
+ * Sets design A's tower floor size. Wider floors hold the same total floor area in fewer storeys;
+ * the largest setting fills the podium.
+ */
+function PlateSlider({ design: d, chosen, typeName, onChange }: { design: Design; chosen: number | null; typeName: string; onChange: (m2: number | null) => void }) {
+  const max = Math.max(MIN_PLATE_SLIDER_M2, Math.floor(d.footprintM2 / 10) * 10);
+  const shown = Math.min(max, chosen ?? d.towerPlateM2 ?? max);
+  const [value, setValue] = useState(shown);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    if (!dragging) setValue(shown);
+  }, [shown, dragging]);
+  return (
+    <div className="floor-control">
+      <label>
+        <span>Tower floor</span>
+        <input
+          type="range"
+          min={MIN_PLATE_SLIDER_M2}
+          max={max}
+          step={10}
+          value={value}
+          onPointerDown={() => setDragging(true)}
+          onPointerUp={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setValue(v);
+            onChange(v);
+          }}
+        />
+        <strong>{fmt(value)} m²</strong>
+      </label>
+      <p className="field-note">
+        {chosen != null ? (
+          <>
+            {value >= max ? 'Fills the podium. ' : ''}
+            <button type="button" className="link-button" onClick={() => onChange(null)}>
+              Back to the typical size for {typeName.toLowerCase()}
+            </button>
+          </>
+        ) : (
+          'Typical floor size for this type. Drag to make the tower wider or slimmer; the total floor area stays within the limit.'
+        )}
+      </p>
+    </div>
+  );
+}
+
+const MIN_PLATE_SLIDER_M2 = 300;
