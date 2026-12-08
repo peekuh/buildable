@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { PARKING_SPACE_M2, ZONES, type ZoneId } from '../rules/data';
-import type { Check, Design, DesignId, Evaluation } from '../rules/engine';
+import type { Design, DesignId, Evaluation } from '../rules/engine';
 import { type RuleChoices, STATION_RADIUS_M } from '../rules/useRules';
 import type { Station } from '../site/analyze';
-import { Cites, CutToggle } from './RuleBits';
 
 interface Props {
   evaluation: Evaluation | null;
@@ -177,49 +176,9 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeN
         <PlateSlider design={d} chosen={choices.towerPlateM2} typeName={typeName} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
       {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
-      {selected && (
-        <>
-          {d.checks.some((c) => c.status !== 'pass') && <ul className="checklist">
-            {d.checks
-              .filter((c) => c.status !== 'pass')
-              .sort((a, b) => (a.status === b.status ? 0 : a.status === 'fail' ? -1 : 1))
-              .map((c) => (
-                <CheckItem key={c.label + c.detail} check={c} design={d} choices={choices} onChange={onChange} />
-              ))}
-          </ul>}
-          <details className="passed">
-            <summary>{d.checks.filter((c) => c.status === 'pass').length} rules met</summary>
-            <ul className="checklist">
-              {d.checks
-                .filter((c) => c.status === 'pass')
-                .map((c) => (
-                  <CheckItem key={c.label + c.detail} check={c} design={d} choices={choices} onChange={onChange} />
-                ))}
-            </ul>
-          </details>
-        </>
-      )}
     </article>
   );
 }
-
-function CheckItem({ check: c, design, choices, onChange }: { check: Check; design: Design; choices: RuleChoices; onChange: (next: Partial<RuleChoices>) => void }) {
-  return (
-    <li className={`check is-${c.status}`}>
-      <span className="check-mark" aria-label={c.status}>
-        {c.status === 'pass' ? '✓' : c.status === 'fail' ? '✕' : 'i'}
-      </span>
-      <div>
-        <strong>{c.label}</strong>
-        <p>
-          {c.detail} <Cites cite={c.cite} />
-          {c.cut && <CutToggle cutId={c.cut} design={design} choices={choices} onChange={onChange} />}
-        </p>
-      </div>
-    </li>
-  );
-}
-
 
 /** Every floor with its area, summed: the totals in the card add up from here. */
 function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; typeName: string; plotAreaM2: number }) {
@@ -311,18 +270,11 @@ function FloorSlider({ design: d, onFloorCap }: { design: Design; onFloorCap: (c
           {Math.min(value, d.legalFloors)} of {d.legalFloors}
         </strong>
       </label>
-      <p className="field-note">
-        {d.floorCap != null ? (
-          <>
-            Capped below what the rules allow.{' '}
-            <button type="button" className="link-button" onClick={() => onFloorCap(null)}>
-              Back to the maximum
-            </button>
-          </>
-        ) : (
-          'As tall as the rules allow. Drag to build lower.'
-        )}
-      </p>
+      {d.floorCap != null && (
+        <button type="button" className="link-button" onClick={() => onFloorCap(null)}>
+          Reset to the maximum
+        </button>
+      )}
     </div>
   );
 }
@@ -342,7 +294,7 @@ function PlateSlider({ design: d, chosen, typeName, onChange }: { design: Design
   return (
     <div className="floor-control">
       <label>
-        <span>Tower floor</span>
+        <span>Tower base</span>
         <input
           type="range"
           min={MIN_PLATE_SLIDER_M2}
@@ -360,18 +312,11 @@ function PlateSlider({ design: d, chosen, typeName, onChange }: { design: Design
         />
         <strong>{fmt(value)} m²</strong>
       </label>
-      <p className="field-note">
-        {chosen != null ? (
-          <>
-            {value >= max ? 'Fills the podium. ' : ''}
-            <button type="button" className="link-button" onClick={() => onChange(null)}>
-              Back to the typical size for {typeName.toLowerCase()}
-            </button>
-          </>
-        ) : (
-          'Typical floor size for this type. Drag to make the tower wider or slimmer; the total floor area stays within the limit.'
-        )}
-      </p>
+      {chosen != null && (
+        <button type="button" className="link-button" onClick={() => onChange(null)}>
+          {value >= max ? 'Fills the podium · ' : ''}Reset to the typical size for {typeName.toLowerCase()}
+        </button>
+      )}
     </div>
   );
 }
