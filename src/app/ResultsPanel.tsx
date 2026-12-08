@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { PARKING_SPACE_M2, ZONES, type ZoneId } from '../rules/data';
+import { PARKING_SPACE_M2, ZONES } from '../rules/data';
 import type { Design, DesignId, Evaluation } from '../rules/engine';
 import { type RuleChoices, STATION_RADIUS_M } from '../rules/useRules';
 import type { Station } from '../site/analyze';
@@ -25,16 +25,9 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
         <div className="card-heading">
           <h2 id="building-heading">Zone</h2>
         </div>
-        <label className="field-row">
-          <span>Zone</span>
-          <select value={choices.zone} onChange={(e) => onChange({ zone: e.target.value as ZoneId })}>
-            {Object.values(ZONES).map((z) => (
-              <option key={z.id} value={z.id}>
-                {z.code} · FAR {z.far} · {z.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <p className="zone-line">
+          <strong>{ZONES[choices.zone].code}</strong> {ZONES[choices.zone].name} · FAR {ZONES[choices.zone].far} · OSR {ZONES[choices.zone].osr * 100}%
+        </p>
         <label className="field-row">
           <span>Station within {STATION_RADIUS_M} m</span>
           <select value={choices.station} onChange={(e) => onChange({ station: e.target.value as RuleChoices['station'] })}>

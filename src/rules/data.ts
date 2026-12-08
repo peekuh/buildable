@@ -36,7 +36,11 @@ export interface UseCondition {
   orStation: boolean;
 }
 
-export type ZoneId = 'P5' | 'Y10';
+/**
+ * The tool covers one zone: the Asok block is พ.5 on the Bangkok Comprehensive Plan 2556 land-use
+ * sheet (red, label พ.๕-๓); ย.10 begins about 300 m east, towards Khlong Toei.
+ */
+export type ZoneId = 'P5';
 export type BuildingTypeId = 'condo' | 'apartment' | 'office' | 'hotel' | 'retail';
 
 export interface Zone {
@@ -55,7 +59,7 @@ export const ZONES: Record<ZoneId, Zone> = {
   P5: {
     id: 'P5',
     code: 'พ.5',
-    name: 'Commercial, central business district (red)',
+    name: 'Commercial, central business district',
     far: 10,
     osr: 0.03,
     cite: { source: 'plan', clause: 'ข้อ 22' },
@@ -63,22 +67,6 @@ export const ZONES: Record<ZoneId, Zone> = {
       hotel: [{ above: 80, measure: 'rooms', minRoadM: 12, orStation: true }],
       office: [{ above: 10_000, measure: 'area', minRoadM: 12, orStation: true }],
       retail: [{ above: 10_000, measure: 'area', minRoadM: 16, orStation: true }],
-    },
-  },
-  Y10: {
-    id: 'Y10',
-    code: 'ย.10',
-    name: 'Residential, very high density (brown)',
-    far: 8,
-    osr: 0.04,
-    cite: { source: 'plan', clause: 'ข้อ 17' },
-    conditions: {
-      hotel: [{ above: 80, measure: 'rooms', minRoadM: 12, orStation: true }],
-      office: [{ above: 10_000, measure: 'area', minRoadM: 12, orStation: true }],
-      retail: [
-        { above: 5_000, measure: 'area', minRoadM: 12, orStation: true },
-        { above: 10_000, measure: 'area', minRoadM: 16, orStation: true },
-      ],
     },
   },
 };
