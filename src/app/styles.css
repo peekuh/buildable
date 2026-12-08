@@ -186,8 +186,7 @@ ul {
 .btn:focus-visible,
 .segmented button:focus-visible,
 .map-actions button:focus-visible,
-.search-results button:focus-visible,
-.search-form input:focus-visible {
+.search-results button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -345,83 +344,21 @@ ul {
   color: var(--ink);
 }
 
-.site-note {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--amber-soft);
-  border: 1px solid var(--amber-line);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-soft);
-}
-
-.site-group {
-  display: grid;
-  gap: 6px;
-}
-
-.site-group h3 {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.site-list {
-  display: grid;
-  gap: 6px;
-  padding: 0;
-  list-style: none;
-}
-
-.site-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--ink-soft);
-}
-
-
-.site-sub,
-.site-sub-inline {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--muted);
-}
 
 
 
-.site-keep {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-}
+
+
+
+
+
+
 
 
 /* --------------------------------------------------------------- search -- */
 
-.search-form input {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.3;
-}
 
-.search-form input::placeholder {
-  color: #94a3b8;
-}
 
-.search-form input:focus {
-  border-color: var(--accent);
-}
 
 .search-status {
   font-size: 11.5px;
@@ -429,21 +366,9 @@ ul {
   color: var(--muted);
 }
 
-.search-error {
-  color: var(--danger);
-}
 
-.search-field {
-  position: relative;
-}
 
-/* Suggestions drop down over the panel below, like an autocomplete. */
 .search-results {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
   display: flex;
   flex-direction: column;
   max-height: 300px;
@@ -451,10 +376,6 @@ ul {
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: 0 8px 24px rgb(15 23 42 / 0.14);
 }
 
 .search-results li + li {
@@ -502,17 +423,6 @@ ul {
   color: #94a3b8;
 }
 
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
 
 /* ------------------------------------------------------------------ map -- */
 
@@ -727,35 +637,9 @@ ul {
   overscroll-behavior: contain;
 }
 
-.type-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
 
-.type-option {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
 
-.type-option:hover {
-  border-color: var(--line-strong);
-}
 
-.type-option.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-weight: 600;
-}
 
 .type-swatch {
   flex: 0 0 10px;
@@ -1123,25 +1007,8 @@ ul {
   color: var(--danger);
 }
 
-.problems {
-  border-color: #f3b4ae;
-  background: var(--danger-soft);
-}
 
-.problem-list {
-  display: grid;
-  gap: 6px;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-soft);
-}
 
-.problem-list strong {
-  color: var(--danger);
-  font-weight: 600;
-}
 
 .fold summary {
   display: flex;
@@ -1237,4 +1104,242 @@ ul {
   border-radius: 999px;
   font: inherit;
   font-size: 11.5px;
+}
+
+/* ------------------------------------------------------------------ dock -- */
+
+/* Floating at the bottom of the map, as in Figma; its menus open upwards. */
+.dock {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.97);
+  box-shadow: 0 10px 30px rgb(15 23 42 / 0.18), 0 1px 3px rgb(15 23 42 / 0.12);
+}
+
+.dock-group {
+  display: flex;
+  gap: 2px;
+}
+
+.dock-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: var(--line);
+}
+
+.dock-tool {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.dock-tool svg {
+  width: 20px;
+  height: 20px;
+}
+
+.dock-tool:hover {
+  background: var(--surface-soft);
+}
+
+.dock-tool.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.dock-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 240px;
+}
+
+.dock-search-icon {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.dock-search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 32px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.dock-search input:focus {
+  border-color: var(--accent);
+  outline: none;
+  background: var(--surface);
+}
+
+.dock-search input::placeholder {
+  color: #94a3b8;
+}
+
+.dock-popup {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 0;
+  z-index: 6;
+  min-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgb(15 23 42 / 0.18);
+  overflow: hidden;
+}
+
+.search-popup {
+  width: 340px;
+}
+
+.search-popup .search-status {
+  padding: 8px 10px;
+}
+
+.dock-type {
+  position: relative;
+}
+
+.dock-type-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dock-type-button.is-empty {
+  background: var(--accent);
+  color: #fff;
+}
+
+.dock-type-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.type-popup {
+  left: auto;
+  right: 0;
+  min-width: 200px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.type-popup button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.type-popup button:hover,
+.type-popup button.is-active {
+  background: var(--surface-soft);
+}
+
+/* ---------------------------------------------------------- broken rules -- */
+
+.rule-row.is-broken {
+  margin: 0 -6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.rule-row.is-broken dt {
+  color: var(--danger);
+}
+
+.rule-breaks {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.rule-breaks button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rule-breaks button:hover {
+  text-decoration: underline;
+}
+
+/* --------------------------------------------------------- building tags -- */
+
+.building-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  padding: 3px 9px;
+  border: 1px solid #94a3b8;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.94);
+  box-shadow: 0 1px 4px rgb(15 23 42 / 0.18);
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.building-tag.is-kept {
+  border-color: #d39b2a;
+  color: #8a5a00;
 }

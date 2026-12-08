@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { BUILDING_TYPES, type BuildingTypeId, type Cite, PARKING_SPACE_M2, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
-import type { Check, CutId, Design, DesignId, Evaluation } from '../rules/engine';
-import { CUT_COLORS } from '../massing/layer';
-import { type RuleChoices, STATION_RADIUS_M, TYPE_COLORS } from '../rules/useRules';
-import { type SiteAnalysis, type Station, roadClassName } from '../site/analyze';
+import { PARKING_SPACE_M2, ZONES, type ZoneId } from '../rules/data';
+import type { Check, Design, DesignId, Evaluation } from '../rules/engine';
+import { type RuleChoices, STATION_RADIUS_M } from '../rules/useRules';
+import type { Station } from '../site/analyze';
+import { Cites, CutToggle } from './RuleBits';
 
 interface Props {
   evaluation: Evaluation | null;
@@ -14,78 +14,17 @@ interface Props {
   computeMs: number;
   error: string | null;
   hasPlot: boolean;
-  site: SiteAnalysis | null;
 }
 
-const SHORT: Record<SourceId, string> = { plan: 'Plan 2556', mr33: 'MR33', mr55: 'MR55', mr7: 'MR7', eia: 'EIA' };
 const fmt = (n: number, digits = 0) => n.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
-function Cites({ cite }: { cite: Cite[] }) {
-  return (
-    <span className="cites">
-      {cite.map((c) => (
-        <a key={`${c.source}${c.clause}`} href={SOURCES[c.source].url} target="_blank" rel="noreferrer" title={SOURCES[c.source].name}>
-          {SHORT[c.source]} {c.clause}
-        </a>
-      ))}
-    </span>
-  );
-}
 
-export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot, site }: Props) {
-  const selected = evaluation?.designs.find((d) => d.id === choices.design) ?? null;
-  const siteProblems = [
-    ...(site?.crossing.length
-      ? [`The boundary cuts through ${site.crossing.length === 1 ? 'a building' : `${site.crossing.length} buildings`} (glowing on the map).`]
-      : []),
-    ...(site?.roadsInside ?? []).map(
-      (r) => `The plot reaches ${r.overlapM.toFixed(1)} m onto ${r.name ?? 'a road'} (${roadClassName(r.roadClass)}, about ${r.widthM} m wide).`,
-    ),
-  ];
-  const fails = selected?.checks.filter((c) => c.status === 'fail') ?? [];
+export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot }: Props) {
   return (
     <aside className="results" aria-label="Rules and designs">
-      {(siteProblems.length > 0 || fails.length > 0) && (
-        <section className="card problems" aria-labelledby="problems-heading">
-          <div className="card-heading">
-            <h2 id="problems-heading">Problems</h2>
-            <span className="badge is-danger">{siteProblems.length + fails.length}</span>
-          </div>
-          <ul className="problem-list">
-            {siteProblems.map((p) => (
-              <li key={p}>
-                <strong>Plot</strong> {p}
-              </li>
-            ))}
-            {fails.map((c) => (
-              <li key={c.label + c.detail}>
-                <strong>
-                  Design {selected!.id}: {c.label}
-                </strong>{' '}
-                {c.detail}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       <section className="card" aria-labelledby="building-heading">
         <div className="card-heading">
-          <h2 id="building-heading">Building</h2>
-        </div>
-        <div className="type-grid" role="radiogroup" aria-label="Building type">
-          {TYPE_ORDER.map((id: BuildingTypeId) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={choices.type === id}
-              className={choices.type === id ? 'type-option is-active' : 'type-option'}
-              onClick={() => onChange({ type: id, towerPlateM2: null })}
-            >
-              <span className="type-swatch" style={{ background: TYPE_COLORS[id] }} />
-              {BUILDING_TYPES[id].name}
-            </button>
-          ))}
+          <h2 id="building-heading">Zone</h2>
         </div>
         <label className="field-row">
           <span>Zone</span>
@@ -149,26 +88,6 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
             </p>
           </section>
 
-          <details className="card fold">
-            <summary>
-              <h2>Rules that apply</h2>
-              <span className="fold-count">{evaluation.rules.length}</span>
-            </summary>
-            <p className="field-note">“Show” draws a rule in orange on design {choices.design}: a setback as its line on the ground, and the parts of floors the rule trims off as a wireframe.</p>
-            <dl className="rule-list">
-              {evaluation.rules.map((r) => (
-                <div key={r.label + r.value} className="rule-row">
-                  <dt>{r.label}</dt>
-                  <dd>
-                    {r.value} <Cites cite={r.cite} />
-                    {r.cut && (
-                      <CutToggle cutId={r.cut} design={evaluation.designs.find((d) => d.id === choices.design)!} choices={choices} onChange={onChange} />
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </details>
 
           <details className="card fold">
             <summary>
@@ -301,39 +220,6 @@ function CheckItem({ check: c, design, choices, onChange }: { check: Check; desi
   );
 }
 
-/**
- * Shows one rule on the map: a setback's line on the ground, and as a wireframe the parts of the
- * selected design's floors the rule trims off. Hover previews it; a click pins it.
- */
-function CutToggle({ cutId, design, choices, onChange }: { cutId: CutId; design: Design; choices: RuleChoices; onChange: (next: Partial<RuleChoices>) => void }) {
-  const cut = design.cuts[cutId];
-  if (!cut) {
-    return <span className="cut-none">{cutId === 'cap' && design.id === 'A' ? 'Applies to design B' : `No effect on design ${design.id}`}</span>;
-  }
-  const pinned = choices.cut === cutId;
-  const effect =
-    cutId === 'cap'
-      ? 'ceiling at 23 m'
-      : cut.removedM2 > 1
-        ? `trims ${fmt(cut.removedM2)} m² of floor`
-        : `doesn't trim design ${design.id}${cutId === 'plane' ? '' : ': another setback already holds it at least as far back'}`;
-  return (
-    <button
-      type="button"
-      className={pinned ? 'cut-toggle is-on' : 'cut-toggle'}
-      style={{ '--cut': CUT_COLORS[cutId] } as React.CSSProperties}
-      aria-pressed={pinned}
-      onMouseEnter={() => onChange({ previewCut: cutId })}
-      onMouseLeave={() => onChange({ previewCut: null })}
-      onFocus={() => onChange({ previewCut: cutId })}
-      onBlur={() => onChange({ previewCut: null })}
-      onClick={() => onChange({ cut: pinned ? null : cutId })}
-    >
-      <span className="cut-swatch" />
-      {pinned ? 'Shown' : 'Show'} · {effect}
-    </button>
-  );
-}
 
 /** Every floor with its area, summed: the totals in the card add up from here. */
 function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; typeName: string; plotAreaM2: number }) {

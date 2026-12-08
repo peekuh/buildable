@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 const BANGKOK_VIEWBOX = '100.327,13.955,100.938,13.494';
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 300; // Nominatim allows about one request a second
-// Examples the empty field cycles through, so it's clear what can be searched for.
-const EXAMPLES = ['Asok', 'Sukhumvit Soi 24', 'Benchasiri Park', 'Thong Lo', 'Siam Paragon', 'Ari', 'Sathorn', 'Ekkamai'];
+// Places in and around the central business district (zone พ.5) a developer would look up; the
+// empty field cycles through them so it's clear what can be searched for.
+const EXAMPLES = ['Asok', 'Nana', 'Phrom Phong', 'Sukhumvit Soi 21', 'Ploenchit', 'Chit Lom', 'Ratchadamri', 'Silom', 'Sathorn', 'Lumphini'];
 const EXAMPLE_MS = 2200;
 
 interface NominatimPlace {
@@ -47,7 +48,6 @@ export function SearchBox({ onPick }: SearchBoxProps) {
   const [results, setResults] = useState<NominatimPlace[]>([]);
   const [status, setStatus] = useState<SearchStatus>('idle');
   const [error, setError] = useState<string | null>(null);
-  const [pickedLabel, setPickedLabel] = useState('');
   const controllerRef = useRef<AbortController | null>(null);
   const timerRef = useRef<number | null>(null);
   const [example, setExample] = useState(0);
@@ -150,64 +150,61 @@ export function SearchBox({ onPick }: SearchBoxProps) {
       setStatus('error');
       return;
     }
-    const label = placeTitle(place);
     onPick([longitude, latitude]);
-    setPickedLabel(label);
+    setQuery(placeTitle(place));
     setResults([]);
     setStatus('picked');
+    (document.activeElement as HTMLElement | null)?.blur();
   };
 
   const trimmed = query.trim();
+  const message =
+    status === 'loading'
+      ? 'Searching…'
+      : status === 'empty'
+        ? `No places found for “${trimmed}”.`
+        : status === 'error'
+          ? `Search failed${error ? ` (${error})` : ''}.`
+          : status === 'idle' && trimmed.length > 0 && trimmed.length < MIN_QUERY_LENGTH
+            ? `Type at least ${MIN_QUERY_LENGTH} characters.`
+            : null;
 
+  // In the dock: results open above it, like Figma's dock menus.
   return (
-    <section className="card search-card" aria-labelledby="search-heading">
-      <h2 id="search-heading">Find a place</h2>
-      <div className="search-field">
-        <form className="search-form" onSubmit={handleSubmit} role="search">
-          <label className="visually-hidden" htmlFor="place-search">
-            Search Bangkok places
-          </label>
-          <input
-            id="place-search"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder={`Search Bangkok, e.g. ${EXAMPLES[example]}`}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </form>
-        {focused && results.length > 0 && status === 'ready' && (
-          <ul className="search-results" role="listbox">
-            {results.map((place) => (
-              <li key={place.place_id}>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handlePick(place)}>
-                  <span className="search-result-title">{placeTitle(place)}</span>
-                  <span className="search-result-sub">{place.display_name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {status === 'loading' && <p className="search-status">Searching…</p>}
-      {status === 'empty' && (
-        <p className="search-status">
-          No places found for <strong>“{trimmed}”</strong>.
-        </p>
+    <form className="dock-search" onSubmit={handleSubmit} role="search">
+      <svg className="dock-search-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+      <input
+        id="place-search"
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder={EXAMPLES[example]}
+        aria-label="Search for a place"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {focused && (message || (status === 'ready' && results.length > 0)) && (
+        <div className="dock-popup search-popup">
+          {message && <p className="search-status">{message}</p>}
+          {status === 'ready' && results.length > 0 && (
+            <ul className="search-results" role="listbox">
+              {results.map((place) => (
+                <li key={place.place_id}>
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => handlePick(place)}>
+                    <span className="search-result-title">{placeTitle(place)}</span>
+                    <span className="search-result-sub">{place.display_name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
-      {status === 'error' && (
-        <p className="search-status search-error">
-          Search failed{error ? ` (${error})` : ''}. Check your connection and try again.
-        </p>
-      )}
-      {status === 'picked' && <p className="search-status">Flying to {pickedLabel}.</p>}
-      {status === 'idle' && trimmed.length > 0 && trimmed.length < MIN_QUERY_LENGTH && (
-        <p className="search-status">Type at least {MIN_QUERY_LENGTH} characters.</p>
-      )}
-    </section>
+    </form>
   );
 }

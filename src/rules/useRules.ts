@@ -11,7 +11,8 @@ import type { WorkerRequest, WorkerResponse } from './worker';
 export const STATION_RADIUS_M = 500;
 
 export interface RuleChoices {
-  type: BuildingTypeId;
+  /** Null until the user picks one: no designs are worked out before that. */
+  type: BuildingTypeId | null;
   zone: ZoneId;
   /** 'auto' follows the stations found on the map. */
   station: 'auto' | 'yes' | 'no';
@@ -26,7 +27,7 @@ export interface RuleChoices {
   towerPlateM2: number | null;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: 'condo', zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null };
+export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -100,7 +101,8 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   }, []);
 
   useEffect(() => {
-    if (!plot) {
+    const type = choices.type;
+    if (!plot || !type) {
       queuedRef.current = null;
       flightRef.current = null;
       setResult(null);
@@ -124,7 +126,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         lengthM: edgeLength(a, b, controls[i] ?? null),
       };
     });
-    const job = { input: { pts, controls, edges, zone: choices.zone, type: choices.type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2 }, origin: frame.origin };
+    const job = { input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2 }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
   }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2]);
@@ -155,11 +157,11 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
             cutId: shownCut,
-            useColor: TYPE_COLORS[choices.type],
+            useColor: choices.type ? TYPE_COLORS[choices.type] : '#ffffff',
           }
         : null,
     );
   }, [layerReady, result, choices.design, choices.showEnvelope, choices.type, shownCut]);
 
-  return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot, nearStation, stationFound };
+  return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
 }

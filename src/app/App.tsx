@@ -3,8 +3,10 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, PlotEditor } from '../editor';
 import { MapView } from './MapView';
 import { PlotPanel } from './PlotPanel';
-import { SearchBox } from './SearchBox';
-import { SitePanel } from './SitePanel';
+import { createPortal } from 'react-dom';
+import { Dock } from './Dock';
+import { RulesPanel } from './RulesPanel';
+import { BuildingTags } from '../site/BuildingTags';
 import { RoadTags } from '../site/RoadTags';
 import { ResultsPanel } from './ResultsPanel';
 import { useSite } from '../site/useSite';
@@ -58,13 +60,13 @@ export function App() {
           <h1>Buildable</h1>
         </header>
 
-        <SearchBox onPick={handlePlacePick} />
         <PlotPanel editor={editor} state={editorState} />
-        <SitePanel
-          state={editorState}
+        <RulesPanel
+          evaluation={evaluation}
           site={site}
-          kept={kept}
-          onToggleKeep={toggleKeep}
+          plotDrawn={!!editorState.plot?.closed && editorState.mode === 'editing'}
+          choices={choices}
+          onChange={changeChoices}
           onFocusWarning={setFocus}
           onShowWarning={showWarning}
         />
@@ -79,6 +81,18 @@ export function App() {
         onEditorState={handleEditorState}
       />
       <RoadTags map={map} editor={editor} state={editorState} site={site} />
+      <BuildingTags map={map} state={editorState} site={site} kept={kept} onToggleKeep={toggleKeep} />
+      {map &&
+        createPortal(
+          <Dock
+            editor={editor}
+            state={editorState}
+            type={choices.type}
+            onType={(type) => changeChoices({ type, towerPlateM2: null })}
+            onPlace={handlePlacePick}
+          />,
+          map.getContainer(),
+        )}
 
       <ResultsPanel
         evaluation={evaluation}
@@ -89,8 +103,8 @@ export function App() {
         computeMs={computeMs}
         error={error}
         hasPlot={hasPlot}
-        site={site}
       />
+
     </div>
   );
 }
