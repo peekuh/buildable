@@ -11,10 +11,21 @@ function isolate(el: HTMLElement) {
   }
 }
 
-const PANEL_STYLE =
-  'display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fff;border:1px solid #cbd5e1;' +
-  'border-radius:8px;box-shadow:0 4px 14px rgba(15,23,42,.18);font:12px system-ui,sans-serif;color:#0f172a;';
-const FIELD_STYLE = 'font:inherit;padding:3px 5px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;';
+// shadcn/ui dark popover look, set from TS because these nodes are built outside React. The
+// positioning stays hand-done so the fields can take focus (a MapLibre Marker cancels mousedown).
+const POPUP_CARD =
+  'absolute top-0 left-0 z-[4] flex items-center gap-1.5 rounded-lg border border-border bg-popover/95 p-1 ' +
+  'text-popover-foreground whitespace-nowrap shadow-lg shadow-black/30 backdrop-blur-md';
+const FIELD =
+  'h-7 rounded-md border border-input bg-input/40 px-1.5 text-xs text-foreground outline-none ' +
+  'scheme-dark transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 ' +
+  '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+const MENU_CARD =
+  'absolute z-[5] min-w-[160px] rounded-lg border border-border bg-popover/95 p-1 ' +
+  'text-popover-foreground shadow-lg shadow-black/30 backdrop-blur-md';
+const MENU_ITEM =
+  'block w-full rounded-md px-2.5 py-1.5 text-left text-xs text-foreground transition-colors ' +
+  'enabled:cursor-pointer enabled:hover:bg-muted disabled:cursor-default disabled:text-muted-foreground disabled:opacity-60';
 
 export interface EdgePopupView {
   kind: EdgeKind;
@@ -29,13 +40,12 @@ export function createEdgePopup(
   on: { kind(kind: EdgeKind): void; setback(metres: number | null): void; close(): void },
 ) {
   const el = document.createElement('div');
-  el.className = 'plot-edge-popup';
-  el.style.cssText = PANEL_STYLE + 'position:absolute;left:0;top:0;z-index:4;';
+  el.className = 'plot-edge-popup ' + POPUP_CARD;
   isolate(el);
 
   const select = document.createElement('select');
   select.setAttribute('aria-label', 'Edge kind');
-  select.style.cssText = FIELD_STYLE;
+  select.className = FIELD + ' cursor-pointer';
   for (const kind of EDGE_KINDS) select.add(new Option(kind, kind));
   select.addEventListener('change', () => on.kind(select.value as EdgeKind));
 
@@ -44,7 +54,7 @@ export function createEdgePopup(
   input.min = '0';
   input.step = '0.5';
   input.setAttribute('aria-label', 'Setback in metres');
-  input.style.cssText = FIELD_STYLE + 'width:64px;text-align:right;';
+  input.className = FIELD + ' w-16 text-right tabular-nums';
   input.addEventListener('input', () => {
     const metres = Number(input.value);
     if (input.value.trim() !== '' && Number.isFinite(metres) && metres >= 0) on.setback(metres);
@@ -52,15 +62,15 @@ export function createEdgePopup(
 
   const unit = document.createElement('span');
   unit.textContent = 'm';
-  unit.style.color = '#64748b';
+  unit.className = 'text-[10px] font-medium text-muted-foreground';
 
   const reset = document.createElement('button');
   reset.type = 'button';
   reset.textContent = 'M';
   reset.title = 'Set on this edge only. Click to use the kind’s setback again.';
-  reset.style.cssText =
-    'font:600 11px system-ui,sans-serif;width:20px;height:20px;padding:0;border:1.5px solid #ea580c;' +
-    'border-radius:4px;background:#fff;color:#ea580c;cursor:pointer;';
+  reset.className =
+    'flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-amber-500/70 ' +
+    'text-[10px] leading-none font-semibold text-amber-400 transition-colors hover:bg-amber-500/15';
   reset.addEventListener('click', () => on.setback(null));
 
   el.append(select, input, unit, reset);
@@ -131,11 +141,10 @@ export function createContextMenu(map: MapLibreMap) {
     open(point: { x: number; y: number }, items: MenuItem[]) {
       close();
       el = document.createElement('div');
-      el.className = 'plot-context-menu';
+      el.className = 'plot-context-menu ' + MENU_CARD;
       el.setAttribute('role', 'menu');
-      el.style.cssText =
-        `position:absolute;left:${point.x}px;top:${point.y}px;z-index:5;min-width:150px;padding:4px;background:#fff;` +
-        'border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 6px 18px rgba(15,23,42,.2);font:13px system-ui,sans-serif;';
+      el.style.left = `${point.x}px`;
+      el.style.top = `${point.y}px`;
       isolate(el);
       for (const item of items) {
         const b = document.createElement('button');
@@ -143,11 +152,7 @@ export function createContextMenu(map: MapLibreMap) {
         b.setAttribute('role', 'menuitem');
         b.textContent = item.label;
         b.disabled = !!item.disabled;
-        b.style.cssText =
-          'display:block;width:100%;padding:6px 10px;border:0;border-radius:5px;background:none;text-align:left;font:inherit;' +
-          (item.disabled ? 'color:#94a3b8;cursor:default;' : 'color:#0f172a;cursor:pointer;');
-        b.addEventListener('mouseenter', () => !item.disabled && (b.style.background = '#f1f5f9'));
-        b.addEventListener('mouseleave', () => (b.style.background = 'none'));
+        b.className = MENU_ITEM;
         b.addEventListener('click', () => {
           close();
           item.run();

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, MapMouseEvent, Map as MapLibreMap } from 'maplibre-gl';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import type { EditorState, LngLat, PlotEditor } from '../editor';
 import { type SiteAnalysis, roadClassName } from './analyze';
 
@@ -148,40 +151,56 @@ function RoadTag({ road: r, x, y, onWidth, onClose }: { road: Road; x: number; y
   };
   const label = r.name ?? (r.roadClass ? roadClassName(r.roadClass) : 'Road');
   return (
-    <div className="road-tag" style={{ transform: `translate(${x}px, ${y}px) translate(-50%, -50%)` }}>
-      <span className="road-tag-name">{label}</span>
+    <div
+      className="pointer-events-auto absolute top-0 left-0 z-[3] flex items-center gap-1 rounded-full border border-border bg-popover/95 py-0.5 pr-1 pl-1 text-[11.5px] whitespace-nowrap text-popover-foreground shadow-lg shadow-black/25 backdrop-blur-md"
+      style={{ transform: `translate(${x}px, ${y}px) translate(-50%, -50%)` }}
+    >
+      <Badge variant="secondary" className="pointer-events-none h-5 rounded-full px-2 text-[10.5px] font-semibold text-foreground">
+        {label}
+      </Badge>
       {editing ? (
-        <input
-          ref={inputRef}
-          type="number"
-          min={1}
-          step={0.5}
-          value={text}
-          placeholder={r.estimated && r.widthM ? String(r.widthM) : ''}
-          aria-label={`Width of ${label} in metres`}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit();
-            if (e.key === 'Escape') {
-              setEditing(false);
-              onClose();
-            }
-            e.stopPropagation();
-          }}
-        />
+        <InputGroup className="h-6 w-20 rounded-full bg-background/40">
+          <InputGroupInput
+            ref={inputRef}
+            type="number"
+            min={1}
+            step={0.5}
+            value={text}
+            placeholder={r.estimated && r.widthM ? String(r.widthM) : ''}
+            aria-label={`Width of ${label} in metres`}
+            className="h-6 px-2 text-right text-[11px] tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commit();
+              if (e.key === 'Escape') {
+                setEditing(false);
+                onClose();
+              }
+              e.stopPropagation();
+            }}
+          />
+          <InputGroupAddon align="inline-end" className="py-0 pr-2 pl-0 text-[10px]">
+            m
+          </InputGroupAddon>
+        </InputGroup>
       ) : (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           title="Road width: click to change"
+          className="h-6 cursor-text rounded-full px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:text-foreground"
           onClick={() => {
             setText(r.estimated ? '' : String(r.widthM ?? ''));
             setEditing(true);
           }}
         >
           {r.widthM != null ? `${r.widthM} m` : 'set width'}
-          {r.estimated && r.widthM != null && <span className="road-tag-est"> est.</span>}
-        </button>
+          {r.estimated && r.widthM != null && (
+            <span className="text-[10px] text-muted-foreground/70">est.</span>
+          )}
+        </Button>
       )}
     </div>
   );

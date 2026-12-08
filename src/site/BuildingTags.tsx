@@ -1,6 +1,8 @@
 import { useEffect, useReducer } from 'react';
 import { createPortal } from 'react-dom';
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { EditorState, LngLat } from '../editor';
 import type { SiteAnalysis } from './analyze';
 
@@ -25,16 +27,23 @@ export function BuildingTags({ map, state, site, kept, onToggleKeep }: { map: Ma
         const p = map.project(centroid(b.rings[0]));
         const isKept = kept.has(b.id);
         return (
-          <button
+          <Button
             key={b.id}
             type="button"
-            className={isKept ? 'building-tag is-kept' : 'building-tag'}
+            variant="outline"
+            size="xs"
+            className={cn(
+              'absolute top-0 left-0 z-[3] h-auto rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shadow-lg shadow-black/25 backdrop-blur-md active:scale-[0.97]',
+              isKept
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 dark:border-amber-500/60 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
+                : 'border-border bg-popover/90 text-popover-foreground hover:bg-muted dark:bg-popover/90 dark:hover:bg-muted',
+            )}
             style={{ transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)` }}
             title={`${Math.round(b.areaM2)} m², about ${Math.round(b.heightM)} m tall`}
             onClick={() => onToggleKeep(b.id)}
           >
             {isKept ? 'Kept · demolish' : 'Demolished · keep'}
-          </button>
+          </Button>
         );
       })}
     </>,
