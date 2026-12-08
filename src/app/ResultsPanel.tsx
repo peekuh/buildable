@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { BUILDING_TYPES, type BuildingTypeId, type Cite, PARKING_SPACE_M2, SOURCES, type SourceId, TYPE_ORDER, ZONES, type ZoneId } from '../rules/data';
-import type { CutId, Design, DesignId, Evaluation } from '../rules/engine';
+import type { Check, CutId, Design, DesignId, Evaluation } from '../rules/engine';
 import { CUT_COLORS } from '../massing/layer';
 import { type RuleChoices, STATION_RADIUS_M, TYPE_COLORS } from '../rules/useRules';
-import type { Station } from '../site/analyze';
+import { type SiteAnalysis, type Station, roadClassName } from '../site/analyze';
 
 interface Props {
   evaluation: Evaluation | null;
@@ -14,6 +14,7 @@ interface Props {
   computeMs: number;
   error: string | null;
   hasPlot: boolean;
+  site: SiteAnalysis | null;
 }
 
 const SHORT: Record<SourceId, string> = { plan: 'Plan 2556', mr33: 'MR33', mr55: 'MR55', mr7: 'MR7', eia: 'EIA' };
@@ -31,9 +32,42 @@ function Cites({ cite }: { cite: Cite[] }) {
   );
 }
 
-export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot }: Props) {
+export function ResultsPanel({ evaluation, choices, onChange, stationFound, nearStation, computeMs, error, hasPlot, site }: Props) {
+  const selected = evaluation?.designs.find((d) => d.id === choices.design) ?? null;
+  const siteProblems = [
+    ...(site?.crossing.length
+      ? [`The boundary cuts through ${site.crossing.length === 1 ? 'a building' : `${site.crossing.length} buildings`} (red on the map).`]
+      : []),
+    ...(site?.roadsInside ?? []).map(
+      (r) => `The plot reaches ${r.overlapM.toFixed(1)} m onto ${r.name ?? 'a road'} (${roadClassName(r.roadClass)}, about ${r.widthM} m wide).`,
+    ),
+  ];
+  const fails = selected?.checks.filter((c) => c.status === 'fail') ?? [];
   return (
     <aside className="results" aria-label="Rules and designs">
+      {(siteProblems.length > 0 || fails.length > 0) && (
+        <section className="card problems" aria-labelledby="problems-heading">
+          <div className="card-heading">
+            <h2 id="problems-heading">Problems</h2>
+            <span className="badge is-danger">{siteProblems.length + fails.length}</span>
+          </div>
+          <ul className="problem-list">
+            {siteProblems.map((p) => (
+              <li key={p}>
+                <strong>Plot</strong> {p}
+              </li>
+            ))}
+            {fails.map((c) => (
+              <li key={c.label + c.detail}>
+                <strong>
+                  Design {selected!.id}: {c.label}
+                </strong>{' '}
+                {c.detail}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="card" aria-labelledby="building-heading">
         <div className="card-heading">
           <h2 id="building-heading">Building</h2>
@@ -117,10 +151,11 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
             </p>
           </section>
 
-          <section className="card" aria-labelledby="rules-heading">
-            <div className="card-heading">
-              <h2 id="rules-heading">Rules that apply</h2>
-            </div>
+          <details className="card fold">
+            <summary>
+              <h2>Rules that apply</h2>
+              <span className="fold-count">{evaluation.rules.length}</span>
+            </summary>
             <p className="field-note">“Show” draws a rule in orange on design {choices.design}: a setback as its line on the ground, and the parts of floors the rule trims off as a wireframe.</p>
             <dl className="rule-list">
               {evaluation.rules.map((r) => (
@@ -135,18 +170,19 @@ export function ResultsPanel({ evaluation, choices, onChange, stationFound, near
                 </div>
               ))}
             </dl>
-          </section>
+          </details>
 
-          <section className="card" aria-labelledby="assumptions-heading">
-            <div className="card-heading">
-              <h2 id="assumptions-heading">Assumptions</h2>
-            </div>
+          <details className="card fold">
+            <summary>
+              <h2>Assumptions</h2>
+              <span className="fold-count">{evaluation.assumptions.length}</span>
+            </summary>
             <ul className="assumption-list">
               {evaluation.assumptions.map((a) => (
                 <li key={a}>{a}</li>
               ))}
             </ul>
-          </section>
+          </details>
         </>
       )}
     </aside>
@@ -213,6 +249,10 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeN
               {fmt(d.parkingProvided)} / {fmt(d.parkingRequired)}
             </dd>
           </div>
+          <div>
+            <dt>Top floor</dt>
+            <dd>{fmt(d.blocks[d.blocks.length - 1].areaM2)} m²</dd>
+          </div>
         </dl>
       )}
       {selected && d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={onFloorCap} />}
@@ -221,24 +261,45 @@ function DesignCard({ design: d, selected, onSelect, onFloorCap, unitWord, typeN
       )}
       {selected && d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
       {selected && (
-        <ul className="checklist">
-          {d.checks.map((c, i) => (
-            <li key={i} className={`check is-${c.status}`}>
-              <span className="check-mark" aria-label={c.status}>
-                {c.status === 'pass' ? '✓' : c.status === 'fail' ? '✕' : 'i'}
-              </span>
-              <div>
-                <strong>{c.label}</strong>
-                <p>
-                  {c.detail} <Cites cite={c.cite} />
-                  {c.cut && <CutToggle cutId={c.cut} design={d} choices={choices} onChange={onChange} />}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <>
+          {d.checks.some((c) => c.status !== 'pass') && <ul className="checklist">
+            {d.checks
+              .filter((c) => c.status !== 'pass')
+              .sort((a, b) => (a.status === b.status ? 0 : a.status === 'fail' ? -1 : 1))
+              .map((c) => (
+                <CheckItem key={c.label + c.detail} check={c} design={d} choices={choices} onChange={onChange} />
+              ))}
+          </ul>}
+          <details className="passed">
+            <summary>{d.checks.filter((c) => c.status === 'pass').length} rules met</summary>
+            <ul className="checklist">
+              {d.checks
+                .filter((c) => c.status === 'pass')
+                .map((c) => (
+                  <CheckItem key={c.label + c.detail} check={c} design={d} choices={choices} onChange={onChange} />
+                ))}
+            </ul>
+          </details>
+        </>
       )}
     </article>
+  );
+}
+
+function CheckItem({ check: c, design, choices, onChange }: { check: Check; design: Design; choices: RuleChoices; onChange: (next: Partial<RuleChoices>) => void }) {
+  return (
+    <li className={`check is-${c.status}`}>
+      <span className="check-mark" aria-label={c.status}>
+        {c.status === 'pass' ? '✓' : c.status === 'fail' ? '✕' : 'i'}
+      </span>
+      <div>
+        <strong>{c.label}</strong>
+        <p>
+          {c.detail} <Cites cite={c.cite} />
+          {c.cut && <CutToggle cutId={c.cut} design={design} choices={choices} onChange={onChange} />}
+        </p>
+      </div>
+    </li>
   );
 }
 

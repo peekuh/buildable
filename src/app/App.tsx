@@ -80,6 +80,7 @@ export function App() {
         computeMs={computeMs}
         error={error}
         hasPlot={hasPlot}
+        site={site}
       />
     </div>
   );
