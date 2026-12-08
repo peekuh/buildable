@@ -20,24 +20,16 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
       </div>
 
       <div className="button-row">
-        <button type="button" className="btn btn-primary" onClick={() => editor?.startDrawing()} disabled={disabled}>
-          Draw plot
-        </button>
         {state.mode === 'drawing' && (
           <button type="button" className="btn" onClick={() => editor?.cancelDrawing()} disabled={disabled}>
             Cancel
           </button>
         )}
-        <button type="button" className="btn" onClick={() => editor?.undo()} disabled={disabled || !state.canUndo}>
-          Undo
-        </button>
-        <button type="button" className="btn" onClick={() => editor?.redo()} disabled={disabled || !state.canRedo}>
-          Redo
-        </button>
         <button type="button" className="btn btn-quiet" onClick={() => editor?.clear()} disabled={disabled || !plot}>
-          Clear
+          Clear plot
         </button>
       </div>
+      <p className="shortcut-note">Undo Ctrl+Z · Redo Ctrl+Y</p>
 
       {state.mode === 'drawing' && state.blockedReason !== null && (
         <p className="blocked" role="status">
@@ -88,7 +80,7 @@ export function PlotPanel({ editor, state }: PlotPanelProps) {
       ) : (
         state.mode !== 'drawing' && (
           <p className="empty">
-            No plot yet. Choose <strong>Draw plot</strong>, then click the map to place the first corner.
+            No plot yet. Click the map to place the first corner; drag to move the map.
           </p>
         )
       )}
