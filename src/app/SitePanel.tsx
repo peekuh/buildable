@@ -45,7 +45,7 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep }: SitePanel
           )}
 
           <div className="site-group">
-            <h3>Road frontage</h3>
+            <h3>Roads along the plot</h3>
             {plot.edgeKinds.some((k, i) => k === 'front' || site.frontage[i]) ? (
               <ol className="site-list">
                 {plot.edgeKinds.map((kind, i) => {
@@ -57,13 +57,17 @@ export function SitePanel({ editor, state, site, kept, onToggleKeep }: SitePanel
                         <span>
                           Edge {i + 1} <span className="site-kind">{kind}</span>
                         </span>
-                        <WidthInput
-                          value={plot.edgeRoadWidths[i]}
-                          placeholder={road?.estimatedWidthM ?? null}
-                          onChange={(m) => editor?.setEdgeRoadWidth(i, m)}
-                        />
+                        <span className="site-width-label">
+                          Road width
+                          <WidthInput
+                            value={plot.edgeRoadWidths[i]}
+                            placeholder={road?.estimatedWidthM ?? null}
+                            onChange={(m) => editor?.setEdgeRoadWidth(i, m)}
+                          />
+                        </span>
                       </div>
                       <p className="site-sub">
+                        {state.metrics ? `Frontage ${state.metrics.edgeLengthsM[i].toFixed(1)} m · ` : ''}
                         {road
                           ? `${road.name ?? 'Unnamed road'} · ${roadClassName(road.roadClass)}, centre line ${road.distanceM.toFixed(1)} m away`
                           : 'No road found along this edge'}
