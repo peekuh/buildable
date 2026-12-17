@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Buildable · what can you build on this Bangkok plot?</title>
-<meta name="description" content="Draw a plot on a live map of Bangkok and see the rules that apply, the space the law allows and two compliant building designs, in 3D, as you edit." />
+<title>Buildable</title>
+<meta name="description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
 <meta property="og:title" content="Buildable" />
-<meta property="og:description" content="Draw a Bangkok plot. See what the law lets you build, in 3D, as you edit." />
+<meta property="og:description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
 <meta property="og:image" content="hero.jpg" />
 <style>
   :root {
@@ -16,8 +16,6 @@
     --ink: #f4f4f5;
     --muted: #a1a1aa;
     --faint: #71717a;
-    --accent: #e8925a;
-    --blue: #6b9cff;
   }
   * { box-sizing: border-box; }
   html { -webkit-font-smoothing: antialiased; }
@@ -30,212 +28,68 @@
   a { color: inherit; }
   .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
 
-  header.hero { padding: 72px 0 40px; }
-  .eyebrow { color: var(--accent); font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; }
-  h1 { font-size: clamp(40px, 6vw, 68px); line-height: 1.02; letter-spacing: -0.035em; margin: 14px 0 18px; font-weight: 700; }
-  .lede { font-size: clamp(18px, 2vw, 21px); color: var(--muted); max-width: 720px; margin: 0; }
-  .cta { display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 120ms ease-out, background-color 150ms ease; }
+  header { padding: 72px 0 36px; }
+  h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.02; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 700; }
+  .lede { font-size: 19px; color: var(--muted); margin: 0; }
+  .cta { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+  .btn { display: inline-flex; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 120ms ease-out, background-color 150ms ease; }
   .btn:active { transform: scale(0.97); }
   .btn.primary { background: var(--ink); color: #0b0b0c; }
-  .btn.ghost { border: 1px solid var(--line); color: var(--ink); }
+  .btn.ghost { border: 1px solid var(--line); }
   @media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: rgb(255 255 255 / 0.05); } }
 
-  figure { margin: 0; }
+  section { padding-top: 88px; }
+  h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.02em; margin: 0 0 18px; }
   .shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 30px 80px rgb(0 0 0 / 0.5); }
   .shot img, .shot video { display: block; width: 100%; height: auto; }
-  figcaption { color: var(--faint); font-size: 13px; margin-top: 10px; }
+  .narrow { max-width: 760px; }
 
-  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin: 40px 0 0; }
-  .fact { background: var(--bg); padding: 18px 20px; }
-  .fact b { display: block; font-size: 22px; letter-spacing: -0.02em; }
-  .fact span { color: var(--muted); font-size: 14px; }
+  footer { padding: 88px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 22px; }
 
-  section { padding: 96px 0 0; }
-  .split { display: grid; grid-template-columns: 5fr 7fr; gap: 48px; align-items: center; }
-  .split.flip { grid-template-columns: 7fr 5fr; }
-  .split.flip .copy { order: 2; }
-  h2 { font-size: clamp(28px, 3.4vw, 38px); line-height: 1.1; letter-spacing: -0.025em; margin: 10px 0 14px; }
-  .copy p { color: var(--muted); margin: 0 0 18px; }
-  ul.points { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-  ul.points li { padding-left: 22px; position: relative; color: #d4d4d8; font-size: 15px; }
-  ul.points li::before { content: ""; position: absolute; left: 2px; top: 10px; width: 7px; height: 7px; border-radius: 2px; background: var(--accent); }
-  ul.points b { color: var(--ink); font-weight: 600; }
-
-  .stack { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 28px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
-  .card h3 { margin: 0 0 8px; font-size: 17px; letter-spacing: -0.01em; }
-  .card p { margin: 0; color: var(--muted); font-size: 15px; }
-  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
-  .tag { border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 13px; color: #d4d4d8; }
-  .tag i { font-style: normal; color: var(--faint); }
-
-  .next { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 32px; margin-top: 20px; }
-  .next div { color: var(--muted); font-size: 15px; padding: 12px 0; border-top: 1px solid var(--line); }
-
-  footer { padding: 96px 0 56px; color: var(--faint); font-size: 14px; }
-  footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 24px; }
-
-  @media (max-width: 860px) {
-    .split, .split.flip { grid-template-columns: 1fr; gap: 28px; }
-    .split.flip .copy { order: 0; }
-    .facts { grid-template-columns: repeat(2, 1fr); }
-    .stack, .next { grid-template-columns: 1fr; }
-    section { padding-top: 72px; }
-  }
+  @media (max-width: 860px) { section { padding-top: 64px; } }
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 </style>
 </head>
 <body>
-  <header class="hero wrap">
-    <div class="eyebrow">Buildable · Bangkok</div>
-    <h1>What can you build<br />on this plot?</h1>
-    <p class="lede">Draw a plot on a live map of Bangkok. Buildable reads the zoning and building law for it, works out the space a building may fill, and designs two buildings that pass every rule, in 3D, among the real streets and buildings around it. Everything updates as you edit.</p>
+  <header class="wrap">
+    <h1>Buildable</h1>
+    <p class="lede">Draw a plot in Bangkok. See what the law lets you build, in 3D.</p>
     <div class="cta">
-      <a class="btn primary" href="https://buildable.srijansarthak.com">Open the live tool</a>
-      <a class="btn ghost" href="https://github.com/peekuh/buildable">Source on GitHub</a>
+      <a class="btn primary" href="https://buildable.srijansarthak.com">Open the tool</a>
+      <a class="btn ghost" href="https://github.com/peekuh/buildable">GitHub</a>
     </div>
   </header>
 
   <div class="wrap">
-    <figure class="shot"><img src="hero.jpg" alt="A 27-floor condominium tower on a parking podium, drawn on a curved plot by Asok Montri Road, with the allowed building volume shown around it" /></figure>
-    <figcaption>A 4,092 m² plot on Asok Montri Road. Design A: a 27-floor condominium on a parking podium, 82.5 m tall, inside the volume the law allows (blue).</figcaption>
-
-    <div class="facts">
-      <div class="fact"><b>Any shape</b><span>straight or truly curved edges</span></div>
-      <div class="fact"><b>Real site</b><span>buildings and roads from the map</span></div>
-      <div class="fact"><b>5 regulations</b><span>from the Royal Gazette texts</span></div>
-      <div class="fact"><b>Live</b><span>rules and designs follow every drag</span></div>
-    </div>
+    <div class="shot"><img src="hero.jpg" alt="A 27-floor condominium tower on a curved plot by Asok Montri Road, inside the volume the law allows" /></div>
   </div>
 
   <section class="wrap">
-    <div class="split">
-      <div class="copy">
-        <div class="eyebrow">Plot editor</div>
-        <h2>Plotting that feels like CAD, on a map</h2>
-        <p>Real plots are rarely rectangles. The editor is written from scratch on top of MapLibre, because no web drawing library could do what site-planning tools do.</p>
-        <ul class="points">
-          <li><b>Bend any edge</b> into a smooth curve by dragging it; setbacks and area follow the curve.</li>
-          <li><b>Slide an edge</b> sideways by its handle; it keeps its length and its neighbours follow.</li>
-          <li><b>Set a setback per edge</b> by dragging its dot, or type it into the edge's front, side or rear popup.</li>
-          <li><b>Edits stop</b> just before the outline would cross itself.</li>
-          <li>Polygon and rectangle tools, undo and redo, Space to pan, and drawing works on a tilted, rotated map.</li>
-        </ul>
-      </div>
-      <figure>
-        <div class="shot">
-          <video src="plotting.mp4" poster="plotting-poster.jpg" autoplay muted loop playsinline aria-label="Drawing a plot corner by corner, bending an edge into a curve, sliding an edge, dragging a setback and opening the edge popup"></video>
-        </div>
-        <figcaption>Drawing a plot, bending an edge, sliding another, dragging a setback, then setting an edge's type.</figcaption>
-      </figure>
+    <h2>Plotting</h2>
+    <div class="shot narrow">
+      <video src="plotting.mp4" poster="plotting-poster.jpg" autoplay muted loop playsinline aria-label="Drawing a plot, bending an edge into a curve, sliding an edge, dragging a setback and opening the edge popup"></video>
     </div>
   </section>
 
   <section class="wrap">
-    <div class="split flip">
-      <figure>
-        <div class="shot"><img src="conflicts.jpg" alt="Top view of the plot with the tower following its curved edge, a road tag reading Asok Montri Road 16 m, and the rules panel flagging the plot boundary" /></div>
-        <figcaption>The plot reaches onto a service road, so the boundary rule is flagged, with a one-click fix. The road along the front is named and its width is editable.</figcaption>
-      </figure>
-      <div class="copy">
-        <div class="eyebrow">The real site</div>
-        <h2>It knows what's around the plot</h2>
-        <p>Buildable reads the buildings and roads straight from the map the user is looking at, so every warning points at something visible and every highlight lines up.</p>
-        <ul class="points">
-          <li><b>Roads become fronts:</b> edges facing a road are found automatically, with the road's name and an estimated width you can correct in place.</li>
-          <li><b>Conflicts are flagged:</b> a boundary that cuts a neighbour or runs onto a road is marked on the map and in the rules.</li>
-          <li><b>One-click fixes:</b> pull the boundary back off buildings and roads, widen a road, or cap the floors.</li>
-          <li><b>Buildings on your plot</b> are treated as demolished and removed from the map, with a keep option.</li>
-        </ul>
-      </div>
-    </div>
+    <h2>The real site</h2>
+    <div class="shot"><img src="conflicts.jpg" alt="Top view of the plot with a road tag for Asok Montri Road and the plot boundary rule flagged" /></div>
   </section>
 
   <section class="wrap">
-    <div class="split">
-      <div class="copy">
-        <div class="eyebrow">The law</div>
-        <h2>Every rule, traced to the Royal Gazette</h2>
-        <p>Bangkok's building rules are spread across separate documents, mostly in Thai. Buildable encodes the ones that shape a building on a zone พ.5 plot, and every number links to the clause it comes from.</p>
-        <ul class="points">
-          <li><b>Zoning:</b> floor area ratio, open space and use conditions from the Bangkok Comprehensive Plan 2556.</li>
-          <li><b>Building control:</b> road and neighbour setbacks, the height limit set by road width, high-rise rules and parking (Ministerial Regulations 33, 55, 7 and 64).</li>
-          <li><b>See what each rule takes away:</b> pick a rule and the part of the design it trims appears in 3D, like the height plane here.</li>
-          <li>Values checked against the Gazette originals, which ship with the source code.</li>
-        </ul>
-      </div>
-      <figure>
-        <div class="shot"><img src="rules.jpg" alt="The rule details panel listing each rule with its clause, beside the tower with the height-plane cut drawn in orange" /></div>
-        <figcaption>The road-height rule (MR55 clause 44) shown as what it trims off the tower; every rule's wording and clause in one panel.</figcaption>
-      </figure>
-    </div>
+    <h2>Rules, from the Royal Gazette</h2>
+    <div class="shot"><img src="rules.jpg" alt="The rule details panel beside the tower, with the road-height rule's cut drawn in orange" /></div>
   </section>
 
   <section class="wrap">
-    <div class="split flip">
-      <figure>
-        <div class="shot"><img src="sat.jpg" alt="Satellite view with the tower on its podium and the floor schedule listing every floor's area" /></div>
-        <figcaption>Satellite view with design A's floor schedule: every floor's area, adding up to the floor area ratio.</figcaption>
-      </figure>
-      <div class="copy">
-        <div class="eyebrow">Designs</div>
-        <h2>Two buildings that fit, side by side</h2>
-        <p>For every plot, Buildable stacks floors inside the allowed space until the first limit bites, for two strategies a Bangkok developer actually weighs.</p>
-        <ul class="points">
-          <li><b>High-rise on a parking podium:</b> the most floor area the law allows.</li>
-          <li><b>Mid-rise under 23 m:</b> stays below the high-rise threshold and its extra requirements.</li>
-          <li><b>Pass or fail at a glance,</b> with height, floors and FAR; units, parking and a floor-by-floor schedule for the one you pick.</li>
-          <li><b>Shape it yourself:</b> cap the floors, or widen the tower base, and watch the rules re-check.</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap">
-    <div class="eyebrow">Under the hood</div>
-    <h2>How it's built</h2>
-    <div class="stack">
-      <div class="card">
-        <h3>A hand-built plot editor</h3>
-        <p>Terra Draw, Mapbox GL Draw, Geoman and OpenLayers all add a corner when you drag an edge. None can curve an edge, slide one, or draw per-edge setbacks, so the editor is our own, on top of MapLibre.</p>
-      </div>
-      <div class="card">
-        <h3>Site data from the map itself</h3>
-        <p>Buildings, roads and stations come from the vector tiles already on screen, so the analysis matches what the user sees, and demolished buildings disappear by their map ID.</p>
-      </div>
-      <div class="card">
-        <h3>Allowed space, slice by slice</h3>
-        <p>Every 3 m of height the plot is inset by each edge's setback and trimmed by the height plane. The engine runs in a Web Worker, so dragging stays smooth while designs follow.</p>
-      </div>
-    </div>
-    <div class="tags">
-      <span class="tag">React + TypeScript <i>· app</i></span>
-      <span class="tag">MapLibre GL <i>· map</i></span>
-      <span class="tag">OpenFreeMap <i>· tiles and site data</i></span>
-      <span class="tag">three.js <i>· 3D massing</i></span>
-      <span class="tag">clipper2 <i>· polygon maths</i></span>
-      <span class="tag">Web Worker <i>· rules engine</i></span>
-      <span class="tag">shadcn/ui + Tailwind <i>· interface</i></span>
-    </div>
-  </section>
-
-  <section class="wrap">
-    <div class="eyebrow">What's next</div>
-    <h2>Where it goes from here</h2>
-    <div class="next">
-      <div>More of Bangkok: other zones, with the plot's zone read from the official land-use map.</div>
-      <div>Editable 3D models: adjust a design's height and floor area directly.</div>
-      <div>Several buildings on one plot.</div>
-      <div>Rules linked to the exact lines of the Gazette PDFs.</div>
-      <div>A short walkthrough of the editor's controls.</div>
-      <div>Rule details focused on the selected rule.</div>
-    </div>
+    <h2>Designs</h2>
+    <div class="shot"><img src="sat.jpg" alt="Satellite view of the tower with its floor-by-floor schedule" /></div>
   </section>
 
   <footer class="wrap">
     <div class="row">
-      <span>Built by <a href="https://srijansarthak.com">Srijan</a> · design, research and engineering with AI agents</span>
+      <span>Built by <a href="https://srijansarthak.com">Srijan</a></span>
       <span><a href="https://buildable.srijansarthak.com">Live</a> · <a href="https://github.com/peekuh/buildable">GitHub</a></span>
     </div>
   </footer>
