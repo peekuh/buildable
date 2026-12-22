@@ -1,5 +1,5 @@
 import type { EdgeKind } from '../editor';
-import { type Controls, type Vec, pointSegDist } from '../editor/geometry';
+import { type Controls, type Vec, edgePoint, pointSegDist } from '../editor/geometry';
 import { ringArea } from '../editor/setback';
 import {
   ASSUMED_ROAD_M,
@@ -26,7 +26,8 @@ import {
   type Zone,
   type ZoneId,
 } from './data';
-import { type Slice, Slicer, ringsDifference } from './slice';
+import { type Cell, coreFor, planFloor } from './layout';
+import { type Court, type Slice, Slicer, courtFor, ringsDifference } from './slice';
 
 export interface EdgeInput {
   kind: EdgeKind;
@@ -65,6 +66,18 @@ export interface Block {
   use: BlockUse;
   /** Extra distance added to every edge's setback for these floors (open-ground trim, tower step-in). */
   inset: number;
+  /** The light court cut out of these floors, when they are too deep without one. */
+  court: Court | null;
+  /** The plan of each of these floors: rooms, corridor and core. Filled in for finished designs. */
+  cells: Cell[];
+}
+
+/** Identical floors of the use, before they are placed in a stack. */
+interface Run {
+  floors: number;
+  slice: Slice;
+  /** Extra setback of these floors, on top of the design's own. */
+  extra: number;
 }
 
 export type CheckStatus = 'pass' | 'fail' | 'info';
@@ -173,6 +186,22 @@ const m = (n: number, digits = 1) => `${fmt(n, digits)} m`;
 const TRIAL_INSETS = [0, 1, 2, 3, 4, 6, 8, 10, 13, 16]; // extra setback tried to free open ground, m
 const MAX_PARKING_FLOORS = 12;
 const MAX_FLOORS = 120;
+// Upper floors come in at most this many straight-sided parts: the tower, then set-backs on top.
+const MAX_TIERS = 5;
+const MIN_TIER_FLOORS = 2;
+const MIN_TIER_SHARE = 0.35; // a set-back smaller than this share of the tower is not worth building
+const TIER_COST = 0.01; // floor area given up for one set-back fewer
+const SLENDER_M = 14; // thinner towers lose out: a corridor with rooms on one side only
+const TOWER_HEIGHTS_TRIED = 12;
+const MAX_TOWER_STEP_IN_M = 60;
+// Homes and rooms on both sides of a corridor: about how deep a wing gets.
+const WING_M = 18;
+const COURT_MIN_WIDTH_M = 10;
+const COURT_MIN_M2 = 120;
+const COURT_MIN_KEPT = 0.95; // a court may cost this little of the floor area the rules allow
+// Floors without homes: how they are drawn, not a rule. Everything but the lifts and stairs is in use.
+const OPEN_FLOOR_SHARE = 0.88;
+const BAY_M = { parking: 8, workspace: 9, shop: 12 };
 const ENVELOPE_STEP_M = 3;
 const ENVELOPE_MAX_M = 400;
 
@@ -313,56 +342,58 @@ class Designer {
       heightCap = HIGH_RISE_M - 0.01;
     }
 
-    // Tower plate: smallest extra inset that brings the plate down to the type's size.
-    let towerExtra = 0;
-    const plateTarget = this.input.towerPlateM2 ?? t.towerPlateM2;
-    if (highRise && Number.isFinite(plateTarget)) {
-      while (towerExtra < 60 && this.slicer.slice(this.distances(base, 0, inset + towerExtra)).areaM2 > plateTarget) towerExtra += 1;
-    }
+    const plateTarget = highRise ? (this.input.towerPlateM2 ?? t.towerPlateM2) : Infinity;
 
     // One stack with a given number of parking floors; 'full' when they don't fit, 'invalid' when
     // the result breaks MR55's open-ground rule.
-    const build = (parkingFloors: number): Stack | 'full' | 'invalid' => {
+    const build = (parkingFloors: number, court: Court | null): Stack | 'full' | 'invalid' => {
       const blocks: Block[] = [];
-      const push = (z0: number, z1: number, s: Slice, use: BlockUse, extra: number) => {
+      const push = (z0: number, z1: number, s: Slice, use: BlockUse) => {
         const last = blocks[blocks.length - 1];
         if (last && last.use === use && last.rings === s.rings) {
           last.z1 = z1;
           last.floors += 1;
-        } else blocks.push({ z0, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use, inset: inset + extra });
+        } else blocks.push({ z0, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use, inset, court: null, cells: [] });
       };
       let z = t.groundFloorM;
       let total = ground.areaM2;
       let usable = ground.areaM2;
       let maxFloor = ground.areaM2;
-      push(0, z, ground, 'ground', 0);
+      push(0, z, ground, 'ground');
       let capacity = 0;
       for (let k = 0; k < parkingFloors; k++) {
         const s = slice(z + PARKING_FLOOR_M, 0);
         if (s.areaM2 < MIN_PLATE_M2 || z + PARKING_FLOOR_M > heightCap || total + s.areaM2 > totalCap || 2 + k > floorCap) return 'full';
-        push(z, z + PARKING_FLOOR_M, s, 'parking', 0);
+        push(z, z + PARKING_FLOOR_M, s, 'parking');
         z += PARKING_FLOOR_M;
         total += s.areaM2;
         maxFloor = Math.max(maxFloor, s.areaM2);
         capacity += Math.floor(s.areaM2 / PARKING_SPACE_M2);
       }
-      let unitArea = 0;
+      let units = 0;
       let floors = 1 + parkingFloors;
-      while (floors < Math.min(MAX_FLOORS, floorCap)) {
-        const zTop = z + t.floorM;
-        const s = slice(zTop, highRise ? towerExtra : 0);
-        if (s.areaM2 < MIN_PLATE_M2 || zTop > heightCap || total + s.areaM2 > totalCap || usable + s.areaM2 > useCap) break;
-        push(z, zTop, s, 'use', highRise ? towerExtra : 0);
-        z = zTop;
-        total += s.areaM2;
-        usable += s.areaM2;
-        unitArea += s.areaM2;
+      const runs = this.upperFloors({
+        base,
+        z,
+        inset,
+        court,
+        plateTarget,
+        maxFloors: Math.min(MAX_FLOORS, floorCap) - floors,
+        maxM2: Math.min(totalCap - total, useCap - usable),
+        maxZ: heightCap,
+      });
+      for (const { floors: n, slice: s, extra } of runs) {
+        const z1 = z + n * t.floorM;
+        blocks.push({ z0: z, z1, rings: s.rings, areaM2: s.areaM2, floors: n, use: 'use', inset: inset + extra, court, cells: [] });
+        z = z1;
+        total += n * s.areaM2;
+        usable += n * s.areaM2;
+        units += n * this.unitsPerFloor(s.areaM2);
         maxFloor = Math.max(maxFloor, s.areaM2);
-        floors += 1;
+        floors += n;
       }
       // MR55 ข้อ 33: open ground of at least a share of the largest floor.
       if (!highRise && open < openShare * maxFloor - 1e-6) return 'invalid';
-      const units = t.unitM2 ? Math.floor((unitArea * t.efficiency) / t.unitM2) : null;
       return {
         blocks,
         heightM: z,
@@ -373,38 +404,182 @@ class Designer {
         footprintM2: footprint,
         maxFloorM2: maxFloor,
         parkingProvided: capacity,
-        parkingRequired: this.parkingRequired(usable, units, z, total, maxFloor),
-        units,
+        parkingRequired: this.parkingRequired(usable, t.unitM2 ? units : null, z, total, maxFloor),
+        units: t.unitM2 ? units : null,
         inset,
       };
     };
 
-    const first = build(0);
-    if (typeof first === 'string') return null;
-    if (first.parkingProvided >= first.parkingRequired) return first;
-    // Each parking floor adds spaces and, under the FAR cap, takes floor area from the use, so the
-    // shortfall only shrinks as floors are added: binary-search the fewest that cover it.
-    let lo = 1;
-    let hi = MAX_PARKING_FLOORS;
-    let best: Stack = first;
-    let covered: Stack | null = null;
-    while (lo <= hi) {
-      const p = (lo + hi) >> 1;
-      const s = build(p);
-      if (s === 'invalid') return null;
-      if (s === 'full') {
-        hi = p - 1;
-        continue;
+    const parked = (court: Court | null): Stack | null => {
+      const first = build(0, court);
+      if (typeof first === 'string') return null;
+      if (first.parkingProvided >= first.parkingRequired) return first;
+      // Each parking floor adds spaces and, under the FAR cap, takes floor area from the use, so the
+      // shortfall only shrinks as floors are added: binary-search the fewest that cover it.
+      let lo = 1;
+      let hi = MAX_PARKING_FLOORS;
+      let best: Stack = first;
+      let covered: Stack | null = null;
+      while (lo <= hi) {
+        const p = (lo + hi) >> 1;
+        const s = build(p, court);
+        if (s === 'invalid') return null;
+        if (s === 'full') {
+          hi = p - 1;
+          continue;
+        }
+        if (s.parkingProvided >= s.parkingRequired) {
+          covered = s;
+          hi = p - 1;
+        } else {
+          if (s.parkingFloors > best.parkingFloors) best = s;
+          lo = p + 1;
+        }
       }
-      if (s.parkingProvided >= s.parkingRequired) {
-        covered = s;
-        hi = p - 1;
-      } else {
-        if (s.parkingFloors > best.parkingFloors) best = s;
-        lo = p + 1;
+      return covered ?? best;
+    };
+
+    const solid = parked(null);
+    const court = solid && this.courtFor(solid);
+    const withCourt = court ? parked(court) : null;
+    return withCourt && solid && withCourt.usableM2 >= COURT_MIN_KEPT * solid.usableM2 && withCourt.parkingProvided >= Math.min(withCourt.parkingRequired, solid.parkingProvided) ? withCourt : solid;
+  }
+
+  /** Whole homes or rooms on one floor: the reported count and the drawn layout both come from this. */
+  unitsPerFloor(floorM2: number): number {
+    return this.type.unitM2 ? Math.floor((floorM2 * this.type.efficiency) / this.type.unitM2) : 0;
+  }
+
+  /** A court for homes and rooms, which all need a window; offices and shops can be deep. */
+  private courtFor(s: Stack): Court | null {
+    const first = s.blocks.find((b) => b.use === 'use');
+    if (!this.type.unitM2 || !first) return null;
+    return courtFor({ rings: first.rings, areaM2: first.areaM2 }, this.inward(), WING_M, COURT_MIN_WIDTH_M, COURT_MIN_M2);
+  }
+
+  /** The direction from the main road into the plot. */
+  private inward(): Vec {
+    const { pts } = this.input;
+    const i = this.main?.edge ?? 0;
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const side = ringArea(pts) > 0 ? 1 : -1;
+    return [(-side * (b[1] - a[1])) / l, (side * (b[0] - a[0])) / l];
+  }
+
+  /**
+   * The floors above the ground and parking, as a straight tower with set-backs on top.
+   *
+   * The road-height rule leaves less room the higher a floor is. Following it floor by floor makes
+   * a wedge nobody would build, so the tower stands as far back as its own top floor must, and
+   * goes straight up from there. Every height is tried for it; whatever still fits above steps
+   * back once or twice more. Areas are estimated for the search and cut exactly for the winner.
+   */
+  private upperFloors(o: { base: number[]; z: number; inset: number; court: Court | null; plateTarget: number; maxFloors: number; maxM2: number; maxZ: number }): Run[] {
+    const h = this.type.floorM;
+    const mask = o.court && this.slicer.courtMask(o.court);
+    const at = (n: number, extra: number) => this.distances(o.base, o.z + n * h, o.inset + extra);
+    const floor = (n: number, extra: number) => this.slicer.estimate(at(n, extra), mask);
+    const area = (n: number, extra: number) => floor(n, extra).m2;
+    let most = Math.min(o.maxFloors, Math.floor((o.maxZ - o.z) / h + 1e-9));
+    // Floors only shrink with height, so the last one worth building can be bisected.
+    if (most > 0 && area(most, 0) < MIN_PLATE_M2) {
+      let lo = 0;
+      let hi = most;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (area(mid, 0) >= MIN_PLATE_M2) lo = mid;
+        else hi = mid;
       }
+      most = lo;
     }
-    return covered ?? best;
+    if (most < 1) return [];
+
+    interface Form {
+      extra: number;
+      floors: number[];
+      plateM2: number;
+      m2: number;
+      score: number;
+    }
+    const form = (n: number): Form | null => {
+      // The smallest step-in that brings the tower's floor down to the size aimed for.
+      let extra = 0;
+      if (Number.isFinite(o.plateTarget) && area(n, 0) > o.plateTarget) {
+        let lo = 0;
+        let hi = MAX_TOWER_STEP_IN_M * 2;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (area(n, mid / 2) > o.plateTarget) lo = mid;
+          else hi = mid;
+        }
+        extra = hi / 2;
+      }
+      const { m2: plateM2, widthM } = floor(n, extra);
+      if (plateM2 < MIN_PLATE_M2) return null;
+      const floors = [Math.min(n, Math.floor(o.maxM2 / plateM2))];
+      if (floors[0] < 1) return null;
+      let m2 = floors[0] * plateM2;
+      let top = floors[0];
+      while (floors[0] === n && floors.length < MAX_TIERS) {
+        let best = { n: 0, m2: 0 };
+        const room = most - top;
+        const step = Math.max(1, Math.floor(room / TOWER_HEIGHTS_TRIED));
+        for (let k = MIN_TIER_FLOORS; k <= room; k += step) {
+          const a = area(top + k, extra);
+          if (a < Math.max(MIN_PLATE_M2, MIN_TIER_SHARE * plateM2)) break;
+          const fits = Math.min(k, Math.floor((o.maxM2 - m2) / a));
+          if (fits >= MIN_TIER_FLOORS && fits * a > best.m2) best = { n: fits, m2: fits * a };
+        }
+        if (!best.n) break;
+        floors.push(best.n);
+        m2 += best.m2;
+        top += best.n;
+      }
+      return { extra, floors, plateM2, m2, score: m2 * (1 - TIER_COST * (floors.length - 1)) * Math.min(1, widthM / SLENDER_M) };
+    };
+
+    const forms = new Map<number, Form | null>();
+    const tryHeight = (n: number) => {
+      if (n >= 1 && n <= most && !forms.has(n)) forms.set(n, form(n));
+    };
+    const pick = (): [number, Form] | null => {
+      let found = [...forms].filter((f): f is [number, Form] => !!f[1]);
+      // A tower size the user asked for comes before the most floor area.
+      if (this.input.towerPlateM2 != null) {
+        const widest = Math.max(...found.map(([, f]) => f.plateM2));
+        found = found.filter(([, f]) => f.plateM2 >= 0.95 * widest);
+      }
+      return found.reduce<[number, Form] | null>((b, f) => (!b || f[1].score > b[1].score ? f : b), null);
+    };
+    const step = Math.max(1, Math.ceil(most / TOWER_HEIGHTS_TRIED));
+    for (let n = most; n >= 1; n -= step) tryHeight(n);
+    const near = pick();
+    if (!near) return [];
+    for (let d = Math.ceil(step / 2); d >= 1 && step > 1; d = d > 1 ? Math.ceil(d / 2) : 0) {
+      const at0 = pick()![0];
+      tryHeight(at0 - d);
+      tryHeight(at0 + d);
+    }
+    const [n, best] = pick()!;
+
+    // The winner, cut exactly. Estimates can be a floor out, so floors are dropped to fit.
+    const runs: Run[] = [];
+    let left = o.maxM2;
+    let top = 0;
+    for (const [i, floors] of best.floors.entries()) {
+      const most = i === 0 ? n : floors; // the exact floor can be smaller than estimated, so more may fit
+      const upTo = top + most;
+      const slice = this.slicer.shape(this.slicer.slice(at(upTo, best.extra)), o.court);
+      const fits = slice.areaM2 < MIN_PLATE_M2 ? 0 : Math.min(most, Math.floor((left + 1e-6) / slice.areaM2));
+      if (fits < 1) break;
+      runs.push({ floors: fits, slice, extra: best.extra });
+      left -= fits * slice.areaM2;
+      top += fits;
+      if (fits < most) break;
+    }
+    return runs;
   }
 
   design(id: DesignId): Design {
@@ -414,7 +589,36 @@ class Designer {
     const built = capped == null ? legal : this.best(id, capped);
     const design = this.describe(id, built.regime, built.stack, legal.stack, capped);
     this.verifyFixes(id, design, legal.stack);
+    this.plan(design.blocks);
     return design;
+  }
+
+  /** Draws the floor plans: as many homes or rooms per floor as the design counts. */
+  private plan(blocks: Block[]) {
+    const t = this.type;
+    const top = blocks[blocks.length - 1];
+    if (!top) return;
+    const share = (b: Block) => (b.use === 'use' && t.efficiency < 1 ? t.efficiency : OPEN_FLOOR_SHARE);
+    const core = coreFor(top.rings, share(top));
+    const { pts, controls } = this.input;
+    const e = this.main?.edge ?? 0;
+    const door = edgePoint(pts[e], pts[(e + 1) % pts.length], controls[e] ?? null, 0.5);
+    for (const b of blocks) {
+      const homes = b.use === 'use' && t.unitM2 != null;
+      const kind = b.use === 'parking' ? 'parking' : b.use === 'use' && t.id === 'office' ? 'workspace' : 'shop';
+      b.cells = planFloor(
+        {
+          rings: b.rings,
+          efficiency: share(b),
+          units: homes ? this.unitsPerFloor(b.areaM2) : null,
+          unitM2: homes ? t.unitM2 : null,
+          kind,
+          bayM: BAY_M[kind],
+          lobbyAt: b.use === 'ground' ? door : null,
+        },
+        core,
+      );
+    }
   }
 
   /**
@@ -458,9 +662,14 @@ class Designer {
     const towerPlate = (s: Stack) => s.blocks.reduce((mx, b) => (b.use === 'use' ? Math.max(mx, b.areaM2) : mx), 0);
     const score = (s: Stack) =>
       (s.parkingProvided >= s.parkingRequired ? 1e12 : 0) + (target != null ? -Math.abs(towerPlate(s) - target) * 1e4 : 0) + s.usableM2;
+    let worse = 0;
     for (const inset of TRIAL_INSETS) {
       const s = this.stack(id, regime, inset, floorCap);
-      if (s && (!best || score(s) > score(best) + 0.5)) best = s;
+      if (!s) continue;
+      if (!best || score(s) > score(best) + 0.5) {
+        best = s;
+        worse = 0;
+      } else if (id === 'A' && ++worse === 2) break; // freeing yet more ground only shrinks a tower
     }
     return best;
   }
@@ -477,7 +686,7 @@ class Designer {
       if (last && last.rings === s.rings) {
         last.z1 = z1;
         last.floors += 1;
-      } else out.push({ z0: z, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use: 'use', inset: 0 });
+      } else out.push({ z0: z, z1, rings: s.rings, areaM2: s.areaM2, floors: 1, use: 'use', inset: 0, court: null, cells: [] });
     }
     return out;
   }
@@ -515,28 +724,16 @@ class Designer {
       const out: CutBlock[] = [];
       let removedM2 = 0;
       for (const b of blocks) {
-        const step = (b.z1 - b.z0) / b.floors;
-        let prev: { a: Vec[][]; k: Vec[][] } | null = null;
-        for (let f = 0; f < b.floors; f++) {
-          const z0 = b.z0 + f * step;
-          const z1 = z0 + step;
-          const kept = this.slicer.slice(this.distances(full, z1, b.inset)).rings;
-          const wider = this.slicer.slice(this.distances(without, z1, b.inset, plane)).rings;
-          const last = out[out.length - 1];
-          if (prev && prev.a === wider && prev.k === kept && last && last.z1 === z0) {
-            last.z1 = z1;
-            last.floors += 1;
-            removedM2 += polygonsArea(last.polygons);
-          } else if (wider !== kept) {
-            const polygons = ringsDifference(wider, kept);
-            const area = polygonsArea(polygons);
-            if (area > 0.5) {
-              out.push({ z0, z1, polygons, floors: 1 });
-              removedM2 += area;
-            }
-          }
-          prev = { a: wider, k: kept };
-        }
+        // A block's floors all take the outline its top floor needs.
+        const kept = this.slicer.slice(this.distances(full, b.z1, b.inset));
+        const wider = this.slicer.slice(this.distances(without, b.z1, b.inset, plane));
+        if (wider.rings === kept.rings) continue;
+        const as = (s: Slice) => (b.use === 'use' ? this.slicer.shape(s, b.court) : s).rings;
+        const polygons = ringsDifference(as(wider), as(kept));
+        const area = polygonsArea(polygons);
+        if (area <= 0.5) continue;
+        out.push({ z0: b.z0, z1: b.z1, polygons, floors: b.floors });
+        removedM2 += area * b.floors;
       }
       return { blocks: out, removedM2 };
     };
@@ -605,7 +802,7 @@ class Designer {
           } else {
             const ok = conditionMet(c, road, this.input.nearStation);
             // Fewer floors keep the use under the threshold.
-            const under = floorsWhile(s, (f) => (c.measure === 'rooms' ? Math.floor((f.unitAreaM2 * t.efficiency) / (t.unitM2 ?? 1)) : f.usableM2) <= c.above);
+            const under = this.floorsWhile(s, (f) => (c.measure === 'rooms' ? f.units : f.usableM2) <= c.above);
             // The plainest fix is the road: widen the widest one to what the zone asks for.
             const widestRoad = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
             const fix: CheckFix | undefined = ok
@@ -683,7 +880,7 @@ class Designer {
         const ok = this.roads.find((r) => r.widthM >= needRoad && r.lengthM >= FRONTAGE_MIN_M);
         const widest = this.roads.reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
         // Below 23 m and 10,000 m² the high-rise rules stop applying.
-        const midRise = floorsWhile(s, (f) => f.heightM < HIGH_RISE_M && f.totalM2 < EXTRA_LARGE_M2);
+        const midRise = this.floorsWhile(s, (f) => f.heightM < HIGH_RISE_M && f.totalM2 < EXTRA_LARGE_M2);
         // Widen the widest road the plot has enough frontage on; failing that, build under 23 m.
         const long = this.roads.filter((r) => r.lengthM >= FRONTAGE_MIN_M).reduce<Road | null>((b, r) => (!b || r.widthM > b.widthM ? r : b), null);
         const frontageFix: CheckFix | undefined = !(isHighRise || isExtraLarge) || ok
@@ -778,6 +975,24 @@ class Designer {
       checks,
       pass,
     };
+  }
+
+  /** How many floors, from the ground up, keep `ok` true for the running totals (0 if the first breaks it). */
+  private floorsWhile(s: Stack, ok: (f: FloorTotals) => boolean): number {
+    const f: FloorTotals = { heightM: 0, totalM2: 0, usableM2: 0, units: 0 };
+    let n = 0;
+    for (const b of s.blocks) {
+      const step = (b.z1 - b.z0) / b.floors;
+      for (let k = 0; k < b.floors; k++) {
+        f.heightM = b.z0 + (k + 1) * step;
+        f.totalM2 += b.areaM2;
+        if (b.use !== 'parking') f.usableM2 += b.areaM2;
+        if (b.use === 'use') f.units += this.unitsPerFloor(b.areaM2);
+        if (!ok(f)) return n;
+        n += 1;
+      }
+    }
+    return n;
   }
 
   rules(): RuleLine[] {
@@ -902,23 +1117,5 @@ interface FloorTotals {
   heightM: number;
   totalM2: number;
   usableM2: number;
-  unitAreaM2: number;
-}
-
-/** How many floors, from the ground up, keep `ok` true for the running totals (0 if the first breaks it). */
-function floorsWhile(s: Stack, ok: (f: FloorTotals) => boolean): number {
-  const f: FloorTotals = { heightM: 0, totalM2: 0, usableM2: 0, unitAreaM2: 0 };
-  let n = 0;
-  for (const b of s.blocks) {
-    const step = (b.z1 - b.z0) / b.floors;
-    for (let k = 0; k < b.floors; k++) {
-      f.heightM = b.z0 + (k + 1) * step;
-      f.totalM2 += b.areaM2;
-      if (b.use !== 'parking') f.usableM2 += b.areaM2;
-      if (b.use === 'use') f.unitAreaM2 += b.areaM2;
-      if (!ok(f)) return n;
-      n += 1;
-    }
-  }
-  return n;
+  units: number;
 }
