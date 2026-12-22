@@ -1,5 +1,5 @@
 import { useEffect, type ReactElement } from 'react';
-import { ArrowUpFromLine, ChevronDown, Globe, Scan, TriangleAlert } from 'lucide-react';
+import { Box, ChevronDown, Grid2x2, Map as MapIcon, Satellite, Scan, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Card } from '@/components/ui/card';
@@ -51,14 +51,15 @@ export function ViewCard({ controls, alerts, onAlerts, hasPlot }: ViewCardProps)
           spacing={0}
           aria-label="Basemap"
         >
-          <ToggleGroupItem value="default" aria-label="Default map" className={SEGMENT}>
-            Map
+          {/* Plain titles: a Tooltip trigger would overwrite the data-state the segments style by. */}
+          <ToggleGroupItem value="default" aria-label="Map" title="Map" className={SEGMENT}>
+            <MapIcon />
           </ToggleGroupItem>
-          <ToggleGroupItem value="street" aria-label="Street 3D" className={SEGMENT}>
+          <ToggleGroupItem value="street" aria-label="Street 3D" title="Map with 3D buildings" className={SEGMENT}>
             3D
           </ToggleGroupItem>
-          <ToggleGroupItem value="satellite" aria-label="Satellite" className={SEGMENT}>
-            Sat
+          <ToggleGroupItem value="satellite" aria-label="Satellite" title="Satellite" className={SEGMENT}>
+            <Satellite />
           </ToggleGroupItem>
         </ToggleGroup>
 
@@ -109,12 +110,12 @@ export function ViewCard({ controls, alerts, onAlerts, hasPlot }: ViewCardProps)
           <ButtonGroup>
             <Hint label="Top view" side="bottom">
               <Button variant="outline" size="icon" className="active:scale-[0.97]" aria-label="Top view" disabled={!controls} onClick={() => controls?.topView()}>
-                <ArrowUpFromLine />
+                <Grid2x2 />
               </Button>
             </Hint>
-            <Hint label="Globe view" side="bottom">
-              <Button variant="outline" size="icon" className="active:scale-[0.97]" aria-label="Globe view" disabled={!controls} onClick={() => controls?.globeView()}>
-                <Globe />
+            <Hint label="Tilted view" side="bottom">
+              <Button variant="outline" size="icon" className="active:scale-[0.97]" aria-label="Tilted view" disabled={!controls} onClick={() => controls?.tiltedView()}>
+                <Box />
               </Button>
             </Hint>
           </ButtonGroup>

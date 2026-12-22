@@ -53,7 +53,7 @@ export interface MapControls {
   /** Frame the plot without changing the tilt or rotation the user chose. */
   fitPlot(): void;
   topView(): void;
-  globeView(): void;
+  tiltedView(): void;
 }
 
 interface MapViewProps {
@@ -272,7 +272,7 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
     map.fitBounds(bounds, { padding: 80, bearing: map.getBearing(), pitch: map.getPitch(), duration: 700 });
   }, [plotBounds]);
 
-  const showGlobeView = useCallback(() => {
+  const showTiltedView = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
     const bounds = plotBounds();
@@ -292,9 +292,9 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
       setOpacity: changeMapOpacity,
       fitPlot: zoomToPlot,
       topView: showTopView,
-      globeView: showGlobeView,
+      tiltedView: showTiltedView,
     }),
-    [basemap, mapOpacity, changeBasemap, changeMapOpacity, zoomToPlot, showTopView, showGlobeView],
+    [basemap, mapOpacity, changeBasemap, changeMapOpacity, zoomToPlot, showTopView, showTiltedView],
   );
 
   useEffect(() => {
