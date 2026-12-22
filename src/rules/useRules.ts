@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type EditorState, type LngLat, type PlotEditor, edgeSetback } from '../editor';
 import { edgeLength, localPlot } from '../editor/geometry';
-import { type MassingLayer, createMassingLayer } from '../massing/layer';
+import { type Look, type MassingLayer, createMassingLayer } from '../massing/layer';
 import type { SiteAnalysis } from '../site/analyze';
 import { ASSUMED_ROAD_M, type BuildingTypeId, type ZoneId } from './data';
+import type { FormId } from './forms';
 import type { CutId, DesignId, EdgeInput, Evaluation, RulesInput } from './engine';
 import type { WorkerRequest, WorkerResponse } from './worker';
 
@@ -18,6 +19,7 @@ export interface RuleChoices {
   station: 'auto' | 'yes' | 'no';
   design: DesignId;
   showEnvelope: boolean;
+  look: Look;
   /** The user's floor cap per design; absent means as tall as the rules allow. */
   maxFloors: Partial<Record<DesignId, number>>;
   /** The rule whose cut of the allowed space is pinned in 3D, and the one being hovered. */
@@ -25,9 +27,11 @@ export interface RuleChoices {
   previewCut: CutId | null;
   /** Design A's tower floor plate chosen by the user, m²; null uses the type's typical size. */
   towerPlateM2: number | null;
+  /** The building form picked per design; absent means the type's typical one. */
+  forms: Partial<Record<DesignId, FormId>>;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: true, maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null };
+export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: false, look: 'shape', maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null, forms: {} };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -40,7 +44,6 @@ export const TYPE_COLORS: Record<BuildingTypeId, string> = {
 interface Result {
   evaluation: Evaluation;
   origin: LngLat;
-  ms: number;
 }
 
 /**
@@ -83,7 +86,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         setResult(null);
         setError(e.data.error);
       } else {
-        setResult({ evaluation: e.data.evaluation, origin: flight.origin, ms: e.data.ms });
+        setResult({ evaluation: e.data.evaluation, origin: flight.origin });
         setError(null);
       }
       next();
@@ -126,10 +129,10 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         lengthM: edgeLength(a, b, controls[i] ?? null),
       };
     });
-    const job = { input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2 }, origin: frame.origin };
+    const job = { input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2, forms: choices.forms }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
-  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2]);
+  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2, choices.forms]);
 
   // The massing layer goes on top of the editor's layers, so it must be added after them.
   const layerRef = useRef<MassingLayer | null>(null);
@@ -154,6 +157,9 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         ? {
             origin: result.origin,
             design: design.id,
+            form: design.form,
+            type: result.evaluation.type.id,
+            look: choices.look,
             blocks: design.blocks,
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
@@ -161,7 +167,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
           }
         : null,
     );
-  }, [layerReady, result, choices.design, choices.showEnvelope, shownCut]);
+  }, [layerReady, result, choices.design, choices.look, choices.showEnvelope, shownCut]);
 
-  return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
+  return { evaluation: result?.evaluation ?? null, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
 }

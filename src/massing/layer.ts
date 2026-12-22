@@ -6,17 +6,26 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { type CustomLayerInterface, type GeoJSONSource, type Map as MapLibreMap, MercatorCoordinate } from 'maplibre-gl';
 import type { LngLat } from '../editor';
 import { type Vec, frameAt, toLngLat } from '../editor/geometry';
-import type { Block, Cut, CutId, DesignId } from '../rules/engine';
+import type { BuildingTypeId } from '../rules/data';
+import type { Block, BlockUse, Cut, CutId, DesignId } from '../rules/engine';
+import type { FormId } from '../rules/forms';
+import { flat, paint, prism } from './geometry';
 import { CELL_COLORS } from './palette';
 import { SUN, groundShadow, roofShadows } from './shadow';
 
 const LAYER_ID = 'massing-3d';
 const MIN_ZOOM = 13; // below this the massing is a speck, and globe view needs another projection
 
+export type Look = 'shape' | 'rooms';
+
 export interface MassingScene {
   origin: LngLat;
-  /** Which design this is: changing it swaps the buildings with an animation. */
+  /** Which building this is: changing any of these swaps it with an animation. */
   design: DesignId;
+  form: FormId;
+  type: BuildingTypeId;
+  /** As plain volumes, or as its rooms coloured by use. */
+  look: Look;
   blocks: Block[];
   envelope: Block[];
   /** One rule shown: its line on the ground and what it trims off the design, as a wireframe. */
@@ -50,6 +59,9 @@ const FLOOR_PX = 0.9;
 const ENVELOPE_LINE_EVERY = 5; // outlines of the allowed space, one per this many slices
 const SWAP_MS = 420;
 const OLD_OPACITY = 0.4;
+/** Plain volumes, told apart by what they hold. */
+const USE_COLORS: Record<BlockUse, string> = { ground: '#e3d9c6', parking: '#c9ccd0', use: '#f6f5f2' };
+const GHOST_COLOR = '#dcd8d0';
 
 /**
  * Draws a design's massing and the space the rules allow, in the map's own 3D scene (a three.js
@@ -85,7 +97,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       camera.projectionMatrix = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix).multiply(model);
       const canvas = map.getCanvas();
       const ratio = map.getPixelRatio();
-      for (const [line, px] of [[materials.edges, EDGE_PX], [materials.floors, FLOOR_PX]] as const) {
+      for (const [line, px] of [[materials.edges, EDGE_PX], [materials.floors, FLOOR_PX], [materials.outline, FLOOR_PX]] as const) {
         line.resolution.set(canvas.width, canvas.height);
         line.linewidth = px * ratio;
       }
@@ -147,6 +159,8 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
   // Shared materials: one draw call per material once the geometry is merged.
   // DoubleSide: the mercator transform mirrors y, which flips the triangles' winding.
   const materials = {
+    solid: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+    outline: new LineMaterial({ color: '#8b9096', transparent: true, opacity: 0.6 }),
     rooms: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     edges: new LineMaterial({ color: EDGE_COLOR }),
     floors: new LineMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.6 }),
@@ -157,7 +171,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
   };
 
   /** The design's rooms, outlines and roof shadows, in local metres. */
-  const build = (blocks: Block[]): THREE.Group => {
+  const buildRooms = (blocks: Block[]): THREE.Group => {
     const out = new THREE.Group();
     const rooms = blocks.flatMap((b) => b.cells.map((c) => paint(prism([c.rings], b.z0, b.z1), CELL_COLORS[c.kind])));
     if (rooms.length) out.add(new THREE.Mesh(mergeGeometries(rooms), materials.rooms));
@@ -186,10 +200,50 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     return out;
   };
 
+  /** The design as plain volumes with a line at every floor. */
+  const buildShape = (blocks: Block[]): THREE.Group => {
+    const out = new THREE.Group();
+    const volumes = blocks.map((b) => paint(prism(b.rings.map((r) => [r]), b.z0, b.z1), USE_COLORS[b.use]));
+    out.add(new THREE.Mesh(mergeGeometries(volumes), materials.solid));
+    for (const g of volumes) g.dispose();
+    const edges: number[] = [];
+    const floors: number[] = [];
+    blocks.forEach((b, i) => {
+      const step = (b.z1 - b.z0) / b.floors;
+      for (let k = 1; k < b.floors; k++) ringLines(floors, b.rings, b.z0 + k * step);
+      ringLines(b.z0 === 0 ? edges : floors, b.rings, b.z0);
+      // A level where nothing steps in is one more floor line, not an edge.
+      ringLines(blocks[i + 1]?.areaM2 === b.areaM2 ? floors : edges, b.rings, b.z1);
+      for (const r of b.rings) {
+        r.forEach((p, k) => {
+          if (isCorner(r[(k + r.length - 1) % r.length], p, r[(k + 1) % r.length])) edges.push(p[0], p[1], b.z0, p[0], p[1], b.z1);
+        });
+      }
+    });
+    if (floors.length) out.add(new LineSegments2(new LineSegmentsGeometry().setPositions(floors), materials.outline));
+    out.add(new LineSegments2(new LineSegmentsGeometry().setPositions(edges), materials.edges));
+    const shade = roofShadows(blocks).map((s) => flat(s.polygons, s.z + 0.05));
+    if (shade.length) out.add(new THREE.Mesh(mergeGeometries(shade), materials.roofShadow));
+    return out;
+  };
+
+  /** Plain volumes: what stays of a building while it leaves. */
+  const silhouette = (blocks: Block[]): THREE.Group => {
+    const volumes = blocks.map((b) => paint(prism(b.rings.map((r) => [r]), b.z0, b.z1), GHOST_COLOR));
+    const out = new THREE.Group();
+    out.add(new THREE.Mesh(mergeGeometries(volumes), ghost));
+    for (const g of volumes) g.dispose();
+    out.renderOrder = 3;
+    return out;
+  };
+
   const drop = (g: THREE.Group | null) => {
     if (!g) return;
     scene.remove(g);
-    for (const child of g.children) (child as THREE.Mesh).geometry.dispose();
+    g.traverse((child) => {
+      (child as THREE.Mesh).geometry?.dispose();
+      if (child instanceof THREE.InstancedMesh) child.dispose();
+    });
   };
 
   // Swapping designs: the new building rises to its height while the old one fades where it stood.
@@ -213,17 +267,17 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     map.triggerRepaint();
   };
 
-  let shown: { blocks: Block[]; design: DesignId; heightM: number } | null = null;
+  let shown: { blocks: Block[]; name: string; look: Look; heightM: number } | null = null;
   /** Rebuilds the building only when the design itself changed, not for a hovered rule. */
   const setBuilding = (next: MassingScene | null) => {
-    if (next?.blocks === shown?.blocks) return;
+    if (next?.blocks === shown?.blocks && next?.look === shown?.look) return;
     const before = shown;
     const heightM = next?.blocks.at(-1)?.z1 ?? 0;
-    shown = next && next.blocks.length ? { blocks: next.blocks, design: next.design, heightM } : null;
+    shown = next && next.blocks.length ? { blocks: next.blocks, name: `${next.design} ${next.form} ${next.type}`, look: next.look, heightM } : null;
     setShadow(shown && next ? next.origin : null, next?.blocks ?? []);
-    const swap = !!shown && before?.design !== shown.design && !reducedMotion.matches;
+    const swap = !!shown && before?.name !== shown.name && !reducedMotion.matches;
     const old = building;
-    building = shown ? build(shown.blocks) : null;
+    building = shown && next ? (next.look === 'rooms' ? buildRooms(shown.blocks) : buildShape(shown.blocks)) : null;
     if (building) scene.add(building);
     // An edit during a swap lets the swap finish with the new shape.
     if (!swap) {
@@ -232,16 +286,10 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       return;
     }
     endSwap();
-    if (old) {
-      for (const child of [...old.children]) {
-        if ((child as THREE.Mesh).material === materials.rooms) (child as THREE.Mesh).material = ghost;
-        else {
-          old.remove(child);
-          (child as THREE.Mesh).geometry.dispose();
-        }
-      }
-      old.renderOrder = 3;
-      leaving = old;
+    drop(old);
+    if (before) {
+      leaving = silhouette(before.blocks);
+      scene.add(leaving);
     }
     riseFrom = before ? Math.min(1, before.heightM / heightM) * 0.6 : 0.05;
     swapStart = performance.now();
@@ -305,32 +353,6 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       if (map.getSource(RULE_LINE_SOURCE)) map.removeSource(RULE_LINE_SOURCE);
     },
   };
-}
-
-const shapeOf = ([outer, ...holes]: Vec[][]) => {
-  const points = (r: Vec[]) => r.map(([x, y]) => new THREE.Vector2(x, y));
-  const shape = new THREE.Shape(points(outer));
-  shape.holes = holes.map((h) => new THREE.Path(points(h)));
-  return shape;
-};
-
-/** Upright shapes from z0 to z1; each polygon is an outer ring, then its holes. */
-function prism(polygons: Vec[][][], z0: number, z1: number): THREE.BufferGeometry {
-  const g = new THREE.ExtrudeGeometry(polygons.map(shapeOf), { depth: z1 - z0, bevelEnabled: false, steps: 1 });
-  g.translate(0, 0, z0);
-  return g;
-}
-
-function flat(polygons: Vec[][][], z: number): THREE.BufferGeometry {
-  return new THREE.ShapeGeometry(polygons.map(shapeOf)).translate(0, 0, z);
-}
-
-function paint(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
-  const { r, g: green, b } = new THREE.Color(color);
-  const count = g.attributes.position.count;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) colors.set([r, green, b], i * 3);
-  return g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
 /** Whether an outline turns sharply at `p`, rather than following a curve. */

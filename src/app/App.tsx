@@ -51,7 +51,12 @@ export function App() {
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
   const { site, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, choices.type !== null && editorState.mode === 'editing', ignoreBoundary);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
-  const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
+  const { evaluation, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
+
+  // With `?debug`, automated checks can make the same choices the panels do.
+  useEffect(() => {
+    if (window.__buildable) window.__buildable.choose = changeChoices;
+  }, [map, changeChoices]);
 
   const handleEditorReady = useCallback((next: PlotEditor | null) => {
     setEditor(next);
@@ -135,7 +140,7 @@ export function App() {
       </div>
 
       <div className="absolute top-3 right-3 z-10 w-80">
-        <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} onRemove={removeBuilding} computeMs={computeMs} error={error} hasPlot={hasPlot} />
+        <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} onRemove={removeBuilding} error={error} hasPlot={hasPlot} />
       </div>
 
       <div className="absolute bottom-3 left-3 z-10">
@@ -148,7 +153,7 @@ export function App() {
             editor={editor}
             state={editorState}
             type={choices.type}
-            onType={(type) => changeChoices({ type, towerPlateM2: null })}
+            onType={(type) => changeChoices({ type, towerPlateM2: null, forms: {}, maxFloors: {} })}
             onRemoveBuilding={removeBuilding}
             onPlace={handlePlacePick}
             station={choices.station}

@@ -1,5 +1,5 @@
 import type { EdgeKind } from '../editor';
-import { type Controls, type Vec, edgePoint, pointSegDist } from '../editor/geometry';
+import { type Controls, type Vec, densifyEdge, edgePoint, pointSegDist } from '../editor/geometry';
 import { ringArea } from '../editor/setback';
 import {
   ASSUMED_ROAD_M,
@@ -26,6 +26,7 @@ import {
   type Zone,
   type ZoneId,
 } from './data';
+import { type Base, FORM_NAMES, type FormId, Fields, type Scheme, floorsOf, formsFor, outsideM2, ringToLine, union } from './forms';
 import { type Cell, coreFor, planFloor } from './layout';
 import { type Court, type Slice, Slicer, courtFor, ringsDifference } from './slice';
 
@@ -52,6 +53,8 @@ export interface RulesInput {
   maxFloors: Partial<Record<DesignId, number>>;
   /** Target tower floor plate for design A, m²; null uses the building type's typical size. */
   towerPlateM2: number | null;
+  /** The building form picked per design; absent means the type's most typical one that fits. */
+  forms: Partial<Record<DesignId, FormId>>;
 }
 
 export type BlockUse = 'ground' | 'parking' | 'use';
@@ -105,8 +108,20 @@ export interface Check {
 
 export type DesignId = 'A' | 'B';
 
+/** A form this design can take, and how its floor area compares with the form that holds the most. */
+export interface FormOption {
+  id: FormId;
+  name: string;
+  floors: number;
+  usableM2: number;
+  /** Usable floor area as a share of the roomiest form's. */
+  share: number;
+}
+
 export interface Design {
   id: DesignId;
+  form: FormId;
+  options: FormOption[];
   name: string;
   summary: string;
   blocks: Block[];
@@ -244,9 +259,33 @@ interface Stack {
   parkingRequired: number;
   units: number | null;
   inset: number;
+  /** The placed volumes it was built from; absent for the `max` form. */
+  placed?: Placed;
 }
 
+/** Volumes and the base they stand on, at one spot on the plot. */
+interface Placed {
+  scheme: Scheme;
+  base: Base;
+}
+
+/** The limits that don't depend on where the building stands. */
+interface Caps {
+  totalM2(footprintM2: number): number;
+  usableM2: number;
+  heightM: number;
+  footprintM2: number;
+}
+
+const ALIGN_EDGES = 3; // edges whose direction a building may line up with
+const SAME_ANGLE = (4 * Math.PI) / 180;
+const SHORTLIST = 10; // placements worth finding the best podium for
+const PODIUM_FLOORS = 3; // more parking floors than this start to count against a placement
+const TYPICAL_SHARE = 0.35; // the typical form is shown first only if it holds this much of the roomiest one's floor area
+const MIN_SHARE = 0.25; // forms that waste more of the plot than this aren't offered
+
 class Designer {
+  private readonly fields = new Map<DesignId, Fields>();
   readonly slicer: Slicer;
   readonly roads: Road[];
   readonly main: Road | null;
@@ -298,6 +337,167 @@ class Designer {
       cap = Math.min(cap, area);
     }
     return cap;
+  }
+
+  private caps(id: DesignId): Caps {
+    const plot = this.plotM2;
+    const highRise = id === 'A';
+    const openShare = this.type.residential ? 0.3 : 0.1;
+    const far = (highRise ? Math.min(this.zone.far, MR33_FAR_CAP) : this.zone.far) * plot;
+    return {
+      totalM2: (footprint) => Math.min(far, (plot - footprint) / this.zone.osr, highRise ? Infinity : EXTRA_LARGE_M2 - 1),
+      usableM2: highRise ? Infinity : this.useCap(),
+      heightM: highRise ? Infinity : HIGH_RISE_M - 0.01,
+      // MR33 ข้อ 6: a share of the plot stays open; MR55 ข้อ 33: a share of the largest floor.
+      footprintM2: highRise ? (1 - openShare) * plot - 1 : plot / (1 + openShare) - 1,
+    };
+  }
+
+  /** The buildable ground gridded for placing forms, once per design. */
+  private fieldsFor(id: DesignId): Fields {
+    let f = this.fields.get(id);
+    if (f) return f;
+    const { pts, controls, edges } = this.input;
+    const main = this.main;
+    const chord = (i: number): Vec => [pts[(i + 1) % pts.length][0] - pts[i][0], pts[(i + 1) % pts.length][1] - pts[i][1]];
+    const angles: number[] = [];
+    const order = edges.map((_, i) => i).sort((a, b) => Number(b === main?.edge) - Number(a === main?.edge) || edges[b].lengthM - edges[a].lengthM);
+    for (const i of order) {
+      const [x, y] = chord(i);
+      const a = Math.atan2(y, x);
+      // A building's sides are square to each other, so directions repeat every 90°.
+      const same = angles.some((b) => Math.abs((((a - b) % (Math.PI / 2)) + Math.PI * 0.75) % (Math.PI / 2) - Math.PI / 4) < SAME_ANGLE);
+      if (!same) angles.push(a);
+      if (angles.length === ALIGN_EDGES) break;
+    }
+    const e = main?.edge ?? 0;
+    const road: Vec[] = [...densifyEdge(pts[e], pts[(e + 1) % pts.length], controls[e] ?? null), pts[(e + 1) % pts.length]];
+    f = new Fields({
+      region: this.slicer.slice(this.baseDistances(id === 'A' ? 'highRise' : 'midRise')).rings,
+      angles,
+      ceiling: (ring) => (main ? 2 * (ringToLine(ring, road) + main.widthM) : Infinity), // MR55 ข้อ 44
+      maxFootprintM2: this.caps(id).footprintM2,
+      type: this.type.id,
+      tall: id === 'A',
+    });
+    this.fields.set(id, f);
+    return f;
+  }
+
+  /** How tall the volumes can go on a base with this many parking floors; null when the base itself doesn't fit. */
+  private rise(caps: Caps, s: Scheme, base: Base, parking: number, floorCap: number) {
+    const t = this.type;
+    const z = t.groundFloorM + parking * PARKING_FLOOR_M;
+    const podium = base.areaM2 * (1 + parking);
+    const total = caps.totalM2(base.areaM2) - 1;
+    if (z > Math.min(base.ceilingM, caps.heightM) + 1e-9 || podium > total || base.areaM2 > caps.usableM2 || 1 + parking > floorCap) return null;
+    const room = Math.min(total - podium, caps.usableM2 - base.areaM2);
+    let n = Math.min(MAX_FLOORS, floorCap) - 1 - parking;
+    n = Math.min(n, Math.floor((Math.min(caps.heightM, s.proportionM) - z) / t.floorM + 1e-9));
+    for (const m of s.masses) if (!m.lower) n = Math.min(n, Math.floor((m.ceilingM - z) / t.floorM + 1e-9));
+    n = Math.max(0, n);
+    const above = (k: number) => s.masses.reduce((sum, m) => sum + m.areaM2 * floorsOf(s, m, k, z, t.floorM), 0);
+    let m2 = above(n);
+    while (n > 0 && m2 > room) m2 = above(--n);
+    const usable = base.areaM2 + m2;
+    const height = z + n * t.floorM;
+    const units = t.unitM2 ? Math.floor((m2 * t.efficiency) / t.unitM2) : null;
+    return {
+      n,
+      z,
+      usable,
+      provided: parking * Math.floor(base.areaM2 / PARKING_SPACE_M2),
+      required: this.parkingRequired(usable, units, height, podium + m2, base.areaM2),
+    };
+  }
+
+  /** The fewest parking floors that hold the cars, or as many as fit. */
+  private park(caps: Caps, s: Scheme, base: Base, floorCap: number) {
+    let best: { parking: number; r: NonNullable<ReturnType<Designer['rise']>> } | null = null;
+    for (let parking = 0; parking <= MAX_PARKING_FLOORS; parking++) {
+      const r = this.rise(caps, s, base, parking, floorCap);
+      if (!r) break;
+      best = { parking, r };
+      if (r.provided >= r.required) break;
+    }
+    return best;
+  }
+
+  /** The best spot on the plot for a form, checked against the exact outlines the rules allow. */
+  private place(id: DesignId, form: FormId): Placed | null {
+    const caps = this.caps(id);
+    const quick = this.fieldsFor(id)
+      .schemes(form)
+      .map((scheme) => {
+        const areaM2 = scheme.masses.reduce((s, m) => s + m.areaM2, 0);
+        const base: Base = { rings: [], areaM2, growth: 0, ceilingM: Math.min(...scheme.masses.map((m) => m.ceilingM)) };
+        const dry = this.rise(caps, scheme, base, 0, Infinity);
+        const parking = dry ? Math.min(PODIUM_FLOORS, Math.ceil(dry.required / Math.max(1, Math.floor(areaM2 / PARKING_SPACE_M2)))) : 0;
+        const r = dry && (this.rise(caps, scheme, base, parking, Infinity) ?? dry);
+        return { scheme, score: r && r.n >= 1 ? r.usable * scheme.fit : 0 };
+      })
+      .filter((q) => q.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, SHORTLIST);
+    const full = quick.flatMap(({ scheme }) =>
+      scheme.bases().flatMap((base) => {
+        const parked = this.park(caps, scheme, base, Infinity);
+        if (!parked || parked.r.n < 1) return [];
+        const { parking, r } = parked;
+        const neat = 1 - 0.006 * base.growth - 0.03 * Math.max(0, parking - PODIUM_FLOORS);
+        return [{ placed: { scheme, base }, score: (r.provided >= r.required ? 1e9 : 0) + r.usable * scheme.fit * neat }];
+      }),
+    );
+    full.sort((a, b) => b.score - a.score);
+    return full.slice(0, SHORTLIST).find(({ placed }) => this.legal(id, placed))?.placed ?? null;
+  }
+
+  /** Whether every floor stays inside what the setbacks and the height rule leave at its level. */
+  private legal(id: DesignId, placed: Placed): boolean {
+    const distances = this.baseDistances(id === 'A' ? 'highRise' : 'midRise');
+    const s = this.build(id, placed, Infinity);
+    return !!s && s.blocks.every((b) => outsideM2(b.rings, this.slicer.slice(this.distances(distances, b.z1, 0)).rings) < 0.5);
+  }
+
+  /** The placed volumes as floors, up to a floor cap. */
+  private build(id: DesignId, placed: Placed, floorCap: number): Stack | null {
+    const t = this.type;
+    const { scheme, base } = placed;
+    const parked = this.park(this.caps(id), scheme, base, floorCap);
+    if (!parked) return null;
+    const { parking, r } = parked;
+    const blocks: Block[] = [];
+    const push = (z0: number, z1: number, rings: Vec[][], floors: number, use: BlockUse) =>
+      blocks.push({ z0, z1, rings, areaM2: polygonsArea(rings.map((ring) => [ring])), floors, use, inset: 0, court: null, cells: [] });
+    push(0, t.groundFloorM, base.rings, 1, 'ground');
+    if (parking) push(t.groundFloorM, r.z, base.rings, parking, 'parking');
+    const heights = scheme.masses.map((m) => floorsOf(scheme, m, r.n, r.z, t.floorM));
+    let from = 0;
+    for (const to of [...new Set(heights)].filter((h) => h > 0).sort((a, b) => a - b)) {
+      push(r.z + from * t.floorM, r.z + to * t.floorM, union(scheme.masses.filter((_, i) => heights[i] >= to).map((m) => m.ring)), to - from, 'use');
+      from = to;
+    }
+    const sum = (f: (b: Block) => number) => blocks.reduce((s, b) => s + f(b) * b.floors, 0);
+    const units = t.unitM2 ? sum((b) => (b.use === 'use' ? this.unitsPerFloor(b.areaM2) : 0)) : null;
+    const usableM2 = sum((b) => (b.use === 'parking' ? 0 : b.areaM2));
+    const totalM2 = sum((b) => b.areaM2);
+    const heightM = blocks[blocks.length - 1].z1;
+    const maxFloorM2 = Math.max(...blocks.map((b) => b.areaM2));
+    return {
+      blocks,
+      heightM,
+      floorsAbove: 1 + parking + from,
+      parkingFloors: parking,
+      totalM2,
+      usableM2,
+      footprintM2: base.areaM2,
+      maxFloorM2,
+      parkingProvided: r.provided,
+      parkingRequired: this.parkingRequired(usableM2, units, heightM, totalM2, maxFloorM2),
+      units,
+      inset: 0,
+      placed,
+    };
   }
 
   /** `usableM2` excludes parking floors; `totalM2` includes them. */
@@ -583,12 +783,39 @@ class Designer {
   }
 
   design(id: DesignId): Design {
-    const legal = this.best(id, Infinity);
+    const most = this.best(id, Infinity);
+    const spots = new Map<FormId, Placed>();
+    const found: FormOption[] = [];
+    const parks = (s: Stack) => s.parkingProvided >= s.parkingRequired;
+    const option = (form: FormId, s: Stack) =>
+      found.push({ id: form, name: FORM_NAMES[form], floors: s.floorsAbove, usableM2: s.usableM2, share: 1 });
+    for (const form of formsFor(this.type.id, id === 'A')) {
+      const spot = this.place(id, form);
+      const s = spot && this.build(id, spot, Infinity);
+      if (!spot || !s || (!parks(s) && (!most.stack || parks(most.stack)))) continue;
+      spots.set(form, spot);
+      option(form, s);
+    }
+    if (most.stack) option('max', most.stack);
+    const roomiest = Math.max(...found.map((o) => o.usableM2));
+    for (const o of found) o.share = o.usableM2 / roomiest;
+    const options = found.filter((o) => o.share >= MIN_SHARE || o.id === 'max');
+    const placed = options.filter((o) => o.id !== 'max');
+    const typical = placed.find((o) => o.share >= TYPICAL_SHARE) ?? placed[0];
+    const wanted = this.input.forms[id];
+    const form = options.find((o) => o.id === wanted)?.id ?? typical?.id ?? 'max';
+    const spot = spots.get(form);
+    const regime: Regime = id === 'A' ? 'highRise' : 'midRise';
+    const make = (floorCap: number) => (spot ? { stack: this.build(id, spot, floorCap), regime } : this.best(id, floorCap));
+
+    const legal = make(Infinity);
     const cap = this.input.maxFloors[id];
     const capped = cap == null || !legal.stack || cap >= legal.stack.floorsAbove ? null : Math.max(1, Math.round(cap));
-    const built = capped == null ? legal : this.best(id, capped);
+    const built = capped == null ? legal : make(capped);
     const design = this.describe(id, built.regime, built.stack, legal.stack, capped);
-    this.verifyFixes(id, design, legal.stack);
+    design.form = form;
+    design.options = options;
+    this.verifyFixes(id, design, legal.stack, make);
     this.plan(design.blocks);
     return design;
   }
@@ -626,13 +853,13 @@ class Designer {
    * rebuilt (fewer parking floors, more of the use). Rebuild it at the suggested cap, lowering the
    * cap until the check passes; drop the fix when no cap does.
    */
-  private verifyFixes(id: DesignId, design: Design, legal: Stack | null) {
+  private verifyFixes(id: DesignId, design: Design, legal: Stack | null, make: (floorCap: number) => { stack: Stack | null; regime: Regime }) {
     for (const check of design.checks) {
       const fix = check.fix;
       if (check.status !== 'fail' || !fix || !('maxFloors' in fix)) continue;
       check.fix = undefined;
       for (let n = fix.maxFloors; n >= 1; n--) {
-        const trial = this.best(id, n);
+        const trial = make(n);
         const after = this.describe(id, trial.regime, trial.stack, legal, n);
         if (!after.checks.some((c) => c.status === 'fail' && c.label === check.label)) {
           check.fix = { maxFloors: n, detail: fix.detail.replace(/^Build \d+ floors/, `Build ${n} floors`) };
@@ -698,7 +925,9 @@ class Designer {
    * - `line`: for setbacks, the line on the ground the building may not pass;
    * - the 23 m cap is the ceiling outline at 23 m.
    */
-  cuts(regime: Regime, blocks: Block[], envelope: Block[]): Partial<Record<CutId, Cut>> {
+  cuts(id: DesignId, regime: Regime, stack: Stack | null, envelope: Block[]): Partial<Record<CutId, Cut>> {
+    const blocks = stack?.blocks ?? [];
+    const placed = stack?.placed;
     const legal = legalSetbacks(this.input.edges, this.roads, regime);
     const user = this.input.edges.map((e) => e.userSetbackM);
     const isRoad = (i: number) => this.roads.some((r) => r.edge === i);
@@ -723,6 +952,7 @@ class Designer {
     const trims = (without: number[], plane: boolean) => {
       const out: CutBlock[] = [];
       let removedM2 = 0;
+      if (placed) return { blocks: out, removedM2 }; // placed volumes keep clear of a setback, they aren't cut by it
       for (const b of blocks) {
         // A block's floors all take the outline its top floor needs.
         const kept = this.slicer.slice(this.distances(full, b.z1, b.inset));
@@ -743,12 +973,31 @@ class Designer {
       const line = innerEdges(this.slicer.slice(rule.alone).rings, plotRings);
       out[id] = { ...trims(rule.without, true), line };
     }
-    if (this.main) out.plane = { ...trims(full, false), line: [] };
+    if (this.main) out.plane = { ...(placed && stack ? this.loweredBy(id, placed, stack) : trims(full, false)), line: [] };
     if (regime !== 'highRise' && envelope.length) {
       const top = envelope[envelope.length - 1];
       out.cap = { blocks: [{ z0: HIGH_RISE_M, z1: HIGH_RISE_M, polygons: top.rings.map((r) => [r]), floors: 1 }], removedM2: 0, line: [] };
     }
     return out;
+  }
+
+  /** What the height rule takes off placed volumes: the floors they would have without it. */
+  private loweredBy(id: DesignId, { scheme, base }: Placed, s: Stack): { blocks: CutBlock[]; removedM2: number } {
+    const h = this.type.floorM;
+    const free: Scheme = { ...scheme, masses: scheme.masses.map((m) => ({ ...m, ceilingM: Infinity })) };
+    const r = this.rise(this.caps(id), free, base, s.parkingFloors, Infinity);
+    if (!r) return { blocks: [], removedM2: 0 };
+    const n = Math.round((s.heightM - r.z) / h);
+    const blocks: CutBlock[] = [];
+    let removedM2 = 0;
+    scheme.masses.forEach((m, i) => {
+      const kept = floorsOf(scheme, m, n, r.z, h);
+      const wanted = floorsOf(free, free.masses[i], r.n, r.z, h);
+      if (wanted <= kept) return;
+      blocks.push({ z0: r.z + kept * h, z1: r.z + wanted * h, polygons: [[m.ring]], floors: wanted - kept });
+      removedM2 += (wanted - kept) * m.areaM2;
+    });
+    return { blocks, removedM2 };
   }
 
   private describe(id: DesignId, regime: Regime, s: Stack | null, legal: Stack | null, floorCap: number | null): Design {
@@ -933,11 +1182,11 @@ class Designer {
       checks.push({
         label: 'Height set by you',
         status: 'info',
-        detail: `Capped at ${floorCap} floors (${m(s.heightM)}). The rules allow ${legal.floorsAbove} floors and ${m2(legal.totalM2)}; this leaves ${m2(Math.max(0, legal.totalM2 - s.totalM2))} unbuilt.`,
+        detail: `Capped at ${floorCap} floors (${m(s.heightM)}). ${s.placed ? 'This form can reach' : 'The rules allow'} ${legal.floorsAbove} floors and ${m2(legal.totalM2)}; this leaves ${m2(Math.max(0, legal.totalM2 - s.totalM2))} unbuilt.`,
         cite: [],
       });
     }
-    if (s && highRise && this.input.towerPlateM2 != null) {
+    if (s && !s.placed && highRise && this.input.towerPlateM2 != null) {
       const typical = Number.isFinite(t.towerPlateM2) ? `${m2(t.towerPlateM2)} is typical for ${t.name.toLowerCase()}` : `${t.name} usually fills the podium`;
       checks.push({
         label: 'Tower floor size set by you',
@@ -953,11 +1202,13 @@ class Designer {
       : `${s.floorsAbove} floors · ${m(height, 0)} · ${m2(total)} total${units != null ? ` · ${fmt(units)} ${t.unitWord}` : ''}`;
     return {
       id,
+      form: 'max',
+      options: [],
       name: highRise ? 'High-rise' : 'Mid-rise',
       summary,
       blocks: s?.blocks ?? [],
       envelope,
-      cuts: this.cuts(regime, s?.blocks ?? [], envelope),
+      cuts: this.cuts(id, regime, s, envelope),
       heightM: height,
       floorsAbove: s?.floorsAbove ?? 0,
       legalFloors: legal?.floorsAbove ?? 0,
@@ -1061,6 +1312,7 @@ class Designer {
       `${fmt(PARKING_SPACE_M2)} m² of parking floor per space, aisles and ramps included.`,
       'Parking floors count toward the floor area ratio.',
       'Every wall has windows, so the larger setbacks apply.',
+      'Building forms are starting points: the outlines, floors and areas are what the rules are checked on.',
     ];
     if (t.unitM2) out.push(`Average ${t.unitWord === 'rooms' ? 'room' : 'unit'}: ${t.unitM2} m² net at ${fmt(t.efficiency * 100)}% efficiency.`);
     if (t.parking.kind === 'hotelHall') out.push(`Hall area taken as ${fmt(t.parking.hallShare * 100)}% of usable area.`);

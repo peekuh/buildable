@@ -7,6 +7,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -14,6 +15,7 @@ import { CELL_COLORS, CELL_LABELS } from '../massing/palette';
 import { PARKING_SPACE_M2 } from '../rules/data';
 import type { Design, DesignId, Evaluation } from '../rules/engine';
 import type { RuleChoices } from '../rules/useRules';
+import { FormPicker } from './FormPicker';
 import { formatNumber } from './format';
 
 interface Props {
@@ -22,7 +24,6 @@ interface Props {
   onChange: (next: Partial<RuleChoices>) => void;
   /** Take the building away and go back to just the plot. */
   onRemove: () => void;
-  computeMs: number;
   error: string | null;
   /** A closed plot and a building type: the rules are being worked out. */
   hasPlot: boolean;
@@ -37,7 +38,7 @@ const CARD = 'bg-card shadow-lg shadow-black/30 ring-foreground/15';
  * picked design: its remaining figures, the controls that resize it, and its floor schedule.
  * Only the picked design expands, so neither tile is pushed around.
  */
-export function ResultsPanel({ evaluation, choices, onChange, onRemove, computeMs, error, hasPlot }: Props) {
+export function ResultsPanel({ evaluation, choices, onChange, onRemove, error, hasPlot }: Props) {
   if (!evaluation) {
     return (
       <Card size="sm" className={cn('w-full p-2.5', CARD)}>
@@ -68,9 +69,6 @@ export function ResultsPanel({ evaluation, choices, onChange, onRemove, computeM
                 onChange={onChange}
                 onRemove={onRemove}
               />
-              <p className="text-[10px] text-muted-foreground tabular-nums">
-                Plot {formatNumber(evaluation.plotAreaM2)} m² · {formatNumber(computeMs)} ms
-              </p>
           </div>
         </Card>
       )}
@@ -177,9 +175,20 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
           ))}
         </div>
       )}
-      {d.blocks.length > 0 && <ColorKey design={d} />}
+      <FormPicker design={d} onPick={(form) => onChange({ forms: { ...choices.forms, [d.id]: form }, maxFloors: withCap(choices.maxFloors, d.id, null) })} />
+      {d.blocks.length > 0 && (
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={choices.look} onValueChange={(look) => look && onChange({ look: look as RuleChoices['look'] })} aria-label="Show the design as" className="w-full">
+          <ToggleGroupItem value="shape" className="flex-1 text-[11px]">
+            Shape
+          </ToggleGroupItem>
+          <ToggleGroupItem value="rooms" className="flex-1 text-[11px]">
+            Rooms
+          </ToggleGroupItem>
+        </ToggleGroup>
+      )}
+      {d.blocks.length > 0 && choices.look === 'rooms' && <ColorKey design={d} />}
       {d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })} />}
-      {d.id === 'A' && d.blocks.length > 0 && (
+      {d.id === 'A' && d.form === 'max' && d.blocks.length > 0 && (
         <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
       {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}

@@ -1,3 +1,4 @@
+import type { RuleChoices } from '../rules/useRules';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LngLatBounds,
@@ -19,6 +20,8 @@ interface MapDebug {
   map: MapLibreMap;
   readonly editor: PlotEditor | null;
   readonly state: EditorState | null;
+  /** Set by the app: makes the choices the panels make. */
+  choose?(next: Partial<RuleChoices>): void;
 }
 
 declare global {
