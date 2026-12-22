@@ -174,7 +174,7 @@ export function App() {
         </div>
       </div>
 
-      <div className="absolute right-3 bottom-36 z-10 sm:right-14 sm:bottom-8">
+      <div className="absolute right-3 bottom-20 z-10 sm:bottom-10">
         <InfoButton open={helpOpen} onOpenChange={setHelpOpen} />
       </div>
 

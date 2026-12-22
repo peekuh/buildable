@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LngLatBounds,
   Map as MapLibreMap,
-  NavigationControl,
   ScaleControl,
   setWorkerUrl,
 } from 'maplibre-gl';
@@ -121,9 +120,8 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
       canvasContextAttributes: { antialias: true },
     });
     mapRef.current = map;
-    // Both bottom-right, clear of the cards at the top and the dock along the bottom.
+    // Bottom-right, clear of the cards at the top and the dock along the bottom.
     map.addControl(new ScaleControl({ unit: 'metric', maxWidth: 120 }), 'bottom-right');
-    map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
 
     const isDebug = new URLSearchParams(window.location.search).has('debug');
     if (isDebug) {

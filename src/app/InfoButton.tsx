@@ -21,7 +21,7 @@ export function InfoButton({ open, onOpenChange }: InfoButtonProps) {
               variant="outline"
               size="icon"
               aria-label="Help"
-              className="bg-card dark:bg-card shadow-lg shadow-black/30 ring-foreground/15 active:scale-[0.97]"
+              className="bg-card shadow-lg dark:bg-card dark:hover:bg-muted shadow-black/30 ring-foreground/15 active:scale-[0.97]"
             >
               <CircleHelp />
             </Button>
