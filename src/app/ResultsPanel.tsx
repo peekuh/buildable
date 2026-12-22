@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Kbd } from '@/components/ui/kbd';
 import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { PARKING_SPACE_M2 } from '../rules/data';
 import type { Design, DesignId, Evaluation } from '../rules/engine';
@@ -16,6 +19,8 @@ interface Props {
   evaluation: Evaluation | null;
   choices: RuleChoices;
   onChange: (next: Partial<RuleChoices>) => void;
+  /** Take the building away and go back to just the plot. */
+  onRemove: () => void;
   computeMs: number;
   error: string | null;
   /** A closed plot and a building type: the rules are being worked out. */
@@ -31,7 +36,7 @@ const CARD = 'bg-card shadow-lg shadow-black/30 ring-foreground/15';
  * picked design: its remaining figures, the controls that resize it, and its floor schedule.
  * Only the picked design expands, so neither tile is pushed around.
  */
-export function ResultsPanel({ evaluation, choices, onChange, computeMs, error, hasPlot }: Props) {
+export function ResultsPanel({ evaluation, choices, onChange, onRemove, computeMs, error, hasPlot }: Props) {
   if (!evaluation) {
     return (
       <Card size="sm" className={cn('w-full p-2.5', CARD)}>
@@ -60,6 +65,7 @@ export function ResultsPanel({ evaluation, choices, onChange, computeMs, error, 
                 plotAreaM2={evaluation.plotAreaM2}
                 choices={choices}
                 onChange={onChange}
+                onRemove={onRemove}
               />
               <p className="text-[10px] text-muted-foreground tabular-nums">
                 Plot {formatNumber(evaluation.plotAreaM2)} m² · {formatNumber(computeMs)} ms
@@ -127,10 +133,11 @@ interface PickedDesignProps {
   plotAreaM2: number;
   choices: RuleChoices;
   onChange: (next: Partial<RuleChoices>) => void;
+  onRemove: () => void;
 }
 
 /** The picked design's remaining figures, its height and tower controls, and its floor schedule. */
-function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange }: PickedDesignProps) {
+function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange, onRemove }: PickedDesignProps) {
   const stats = [
     { label: 'Floor area', value: `${formatNumber(d.totalM2)} m²` },
     { label: 'Top floor', value: `${formatNumber(d.blocks[d.blocks.length - 1]?.areaM2 ?? 0)} m²` },
@@ -140,13 +147,24 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium">
+        <span className="mr-auto text-xs font-medium">
           {d.id} · {d.name}
         </span>
         <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
           Allowed space
           <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
         </Label>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Remove building" className="-mr-1 text-muted-foreground hover:text-foreground active:scale-[0.97]" onClick={onRemove}>
+              <X />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="end">
+            Remove building
+            <Kbd>Esc</Kbd>
+          </TooltipContent>
+        </Tooltip>
       </div>
       {d.blocks.length > 0 && (
         <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">

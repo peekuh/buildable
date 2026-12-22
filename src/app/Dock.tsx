@@ -6,6 +6,7 @@ import {
   Square,
   TrainFront,
   Trash2,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import type { DrawTool, EditorState, PlotEditor } from '../editor';
@@ -19,6 +20,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
@@ -34,6 +36,7 @@ interface DockProps {
   state: EditorState;
   type: BuildingTypeId | null;
   onType(t: BuildingTypeId): void;
+  onRemoveBuilding(): void;
   onPlace(lngLat: [number, number]): void;
   station: RuleChoices['station'];
   onStation(s: RuleChoices['station']): void;
@@ -55,6 +58,7 @@ export function Dock({
   state,
   type,
   onType,
+  onRemoveBuilding,
   onPlace,
   station,
   onStation,
@@ -70,7 +74,7 @@ export function Dock({
         <Separator orientation="vertical" />
         <SearchBox onPick={onPlace} />
         <Separator orientation="vertical" />
-        <TypeMenu type={type} onType={onType} />
+        <TypeMenu type={type} onType={onType} onRemove={onRemoveBuilding} />
         <StationPopover station={station} onStation={onStation} found={stationFound} near={nearStation} />
         <EdgeLengthsPopover metrics={state.metrics} disabled={!hasPlot || !state.metrics} />
         <Separator orientation="vertical" />
@@ -87,7 +91,11 @@ export function Dock({
               <Trash2 />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Clear plot</TooltipContent>
+          <TooltipContent>
+            Clear plot
+            {/* With a building up, Escape takes that away first. */}
+            {!type && <Kbd>Esc</Kbd>}
+          </TooltipContent>
         </Tooltip>
       </div>
     </div>
@@ -131,7 +139,7 @@ function ToolMenu({ tool, onTool }: { tool: DrawTool; onTool(tool: DrawTool): vo
 }
 
 /** The building type; the swatch on the button and in the list is the type's massing colour. */
-function TypeMenu({ type, onType }: { type: BuildingTypeId | null; onType(t: BuildingTypeId): void }) {
+function TypeMenu({ type, onType, onRemove }: { type: BuildingTypeId | null; onType(t: BuildingTypeId): void; onRemove(): void }) {
   return (
     <DropdownMenu>
       <Tooltip>
@@ -172,6 +180,16 @@ function TypeMenu({ type, onType }: { type: BuildingTypeId | null; onType(t: Bui
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
+        {type && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onRemove}>
+              <X />
+              <span className="flex-1">Remove building</span>
+              <Kbd>Esc</Kbd>
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

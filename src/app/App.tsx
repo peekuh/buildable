@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, PlotEditor } from '../editor';
 import { MapView, type MapControls } from './MapView';
@@ -25,6 +25,15 @@ const EMPTY_STATE: EditorState = {
   canRedo: false,
   tool: 'polygon',
 };
+
+/** Whatever is open over the map and closes on Escape itself. A tooltip is not one of these. */
+const OPEN_OVERLAY = [
+  '[data-slot="popover-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-content"][data-state="open"]',
+  '.plot-edge-popup',
+  '.plot-context-menu',
+  '[data-road-tag]',
+].join();
 
 export function App() {
   const [editor, setEditor] = useState<PlotEditor | null>(null);
@@ -57,6 +66,27 @@ export function App() {
   const plotNow = editorState.plot;
   const boundaryFix = useMemo(() => (plotNow?.closed && site ? trimmedPlot(plotNow, site) : null), [plotNow, site]);
   const fixBoundary = boundaryFix && editor ? () => editor.setPlot(boundaryFix) : null;
+
+  const removeBuilding = useCallback(() => changeChoices({ type: null, cut: null, previewCut: null }), [changeChoices]);
+
+  // Escape steps back one thing at a time: whatever is open, then the building, then the plot
+  // (Ctrl+Z brings the plot back). It listens in the capture phase to see what is open before
+  // that closes itself on the same press.
+  const hasBuilding = choices.type !== null;
+  const plotClosed = editorState.mode === 'editing';
+  useEffect(() => {
+    if (!editor || !plotClosed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? '')) return;
+      if (document.querySelector(OPEN_OVERLAY)) return;
+      if (hasBuilding) removeBuilding();
+      else editor.clear();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [editor, plotClosed, hasBuilding, removeBuilding]);
 
   const handlePlacePick = useCallback((lngLat: [number, number]) => {
     mapRef.current?.flyTo({ center: lngLat, zoom: 17, duration: 1400, essential: true });
@@ -96,7 +126,7 @@ export function App() {
       </div>
 
       <div className="absolute top-3 right-3 z-10 w-80">
-        <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} computeMs={computeMs} error={error} hasPlot={hasPlot} />
+        <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} onRemove={removeBuilding} computeMs={computeMs} error={error} hasPlot={hasPlot} />
       </div>
 
       <div className="absolute bottom-3 left-3 z-10">
@@ -110,6 +140,7 @@ export function App() {
             state={editorState}
             type={choices.type}
             onType={(type) => changeChoices({ type, towerPlateM2: null })}
+            onRemoveBuilding={removeBuilding}
             onPlace={handlePlacePick}
             station={choices.station}
             onStation={(station) => changeChoices({ station })}
