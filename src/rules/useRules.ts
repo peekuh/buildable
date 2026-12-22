@@ -153,15 +153,15 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
       result && design
         ? {
             origin: result.origin,
+            design: design.id,
             blocks: design.blocks,
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
             cutId: shownCut,
-            useColor: choices.type ? TYPE_COLORS[choices.type] : '#ffffff',
           }
         : null,
     );
-  }, [layerReady, result, choices.design, choices.showEnvelope, choices.type, shownCut]);
+  }, [layerReady, result, choices.design, choices.showEnvelope, shownCut]);
 
   return { evaluation: result?.evaluation ?? null, computeMs: result?.ms ?? 0, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
 }

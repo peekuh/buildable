@@ -4,6 +4,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EdgeKind, LngLat, Plot } from '../editor';
 import { type Controls, type Frame, type Vec, edgePoint, localPlot, outline, pointSegDist, toLngLat, toLocal } from '../editor/geometry';
 import { ringArea } from '../editor/setback';
+import { type Caster, groundShadow } from '../massing/shadow';
 
 /**
  * What is around (and under) the plot, read from the basemap's own vector tiles (OpenMapTiles
@@ -11,8 +12,10 @@ import { ringArea } from '../editor/setback';
  * so buildings can be hidden from the basemap by id.
  */
 export interface SiteAnalysis {
-  /** Ids of buildings at least 90% inside the plot, which a design would stand in place of. */
-  onPlot: number[];
+  /** Ids of every building with a part on the plot; hiding one hides all of its parts. */
+  touching: number[];
+  /** The parts of those buildings that stand clear of the plot, to put back once they are hidden. */
+  clear: { ring: LngLat[]; baseM: number; heightM: number }[];
   /** Building parts the boundary cuts through: usually a mis-drawn boundary. */
   crossing: SiteBuilding[];
   /** Per plot edge: the road running along it, if any. */
@@ -129,7 +132,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     if (!paths.length || !near(bounds(paths.flat().map((p) => [p.x, p.y])), 1)) continue;
     pieces.set(f.id, [...(pieces.get(f.id) ?? []), ...paths]);
   }
-  const onPlot: number[] = [];
+  const touching: number[] = [];
   const crossing: SiteBuilding[] = [];
   for (const [id, paths] of pieces) {
     // A building spanning several tiles arrives in pieces (and repeated): merge them.
@@ -139,13 +142,11 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     const insideOf = (p: PathD[]) => Math.abs(intersectD(p, [ringPath], FillRule.NonZero, PRECISION).reduce((s, q) => s + areaD(q), 0));
     const inside = insideOf(footprint);
     if (inside <= 0) continue;
+    touching.push(id);
     const toRing = (p: PathD) => p.map((q) => toLngLat(frame, [q.x, q.y]));
     const parts = footprint.filter((p) => areaD(p) > 0);
     const whole = parts.length === 1;
-    if (inside / area >= ON_PLOT_SHARE) {
-      onPlot.push(id);
-      continue;
-    }
+    if (inside / area >= ON_PLOT_SHARE) continue;
     // Mostly outside: judge each separate part (outer ring) on its own.
     for (const part of parts) {
       const partArea = areaD(part);
@@ -156,6 +157,21 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
       const closedRing = [...ring, ring[0]];
       const depth = overlap.reduce((d, q) => Math.max(d, ...q.map((v) => polylineDist([v.x, v.y], closedRing))), 0);
       if (share < ON_PLOT_SHARE && partInside > CROSSING_MIN_M2 && depth >= CROSSING_MIN_DEPTH_M) crossing.push({ id, rings: [toRing(part)], whole });
+    }
+  }
+
+  const clear: SiteAnalysis['clear'] = [];
+  const seenParts = new Set<string>();
+  for (const f of touching.length ? map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'building' }) : []) {
+    if (!touching.includes(f.id as number)) continue;
+    for (const outer of outerRings(f, frame)) {
+      const part = outer.map(([x, y]) => ({ x, y }));
+      const inside = intersectD([part], [ringPath], FillRule.NonZero, PRECISION).reduce((s, q) => s + Math.abs(areaD(q)), 0);
+      if (inside > CROSSING_MIN_M2) continue;
+      const key = part.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join();
+      if (seenParts.has(key)) continue; // the same part, from a neighbouring tile
+      seenParts.add(key);
+      clear.push({ ring: part.map((q) => toLngLat(frame, [q.x, q.y])), baseM: Number(f.properties.render_min_height) || 0, heightM: Number(f.properties.render_height) || 0 });
     }
   }
 
@@ -279,7 +295,94 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     }
   }
 
-  return { onPlot, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), station, complete };
+  return { touching, clear, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), station, complete };
+}
+
+const SHADOW_REACH_M = 260;
+const SHADOW_MIN_HEIGHT_M = 4;
+
+/** The buildings standing around a plot, in its local metres; those a design replaces are left out. */
+function neighbours(map: MapLibreMap, plot: Plot, site: SiteAnalysis | null): { frame: Frame; casters: Caster[] } {
+  const { frame, pts, controls } = localPlot(plot);
+  const ring = outline(pts, controls, true);
+  const box = bounds(ring);
+  const casters: Caster[] = [];
+  const add = (rings: Vec[][], z0: number, z1: number) => {
+    const b = bounds(rings.flat());
+    if (z1 < SHADOW_MIN_HEIGHT_M) return;
+    if (b.maxX < box.minX - SHADOW_REACH_M || b.minX > box.maxX + SHADOW_REACH_M || b.maxY < box.minY - SHADOW_REACH_M || b.minY > box.maxY + SHADOW_REACH_M) return;
+    casters.push({ rings, z0, z1 });
+  };
+  const hidden = new Set(site?.touching);
+  for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'building' })) {
+    if (hidden.has(f.id as number)) continue;
+    const rings = outerRings(f, frame);
+    if (rings.length) add(rings, Number(f.properties.render_min_height) || 0, Number(f.properties.render_height) || 0);
+  }
+  for (const part of site?.clear ?? []) add([part.ring.map((v) => toLocal(frame, v))], part.baseM, part.heightM);
+  return { frame, casters };
+}
+
+/** The shadows of the buildings around a plot, on the ground (WGS84 polygons). */
+export function neighbourShadows(map: MapLibreMap, plot: Plot, site: SiteAnalysis): LngLat[][][] {
+  const { frame, casters } = neighbours(map, plot, site);
+  return groundShadow(casters).map((polygon) => polygon.map((r) => [...r, r[0]].map((v) => toLngLat(frame, v))));
+}
+
+const BEARING_STEP = 15;
+const VIEW_PITCHES = [60, 50, 40]; // lower first: they show the building best, steeper ones see over neighbours
+const VIEW_STRIPS = 9;
+const VIEW_HEIGHT_M = 90; // about a tower, the thing to keep in sight
+const CLEAR_ENOUGH = 0.2; // share of the building that may be hidden before a steeper view is tried
+const BESIDE_M = 10;
+
+/**
+ * The view of a plot that its neighbours hide least: the share of a tower they would cover is
+ * worked out for every direction and a few tilts. Near ties go to the bearing closest to `prefer`.
+ */
+export function clearestView(map: MapLibreMap, plot: Plot, prefer: number): { bearing: number; pitch: number } {
+  const { casters } = neighbours(map, plot, analyzeSite(map, plot));
+  const { pts, controls } = localPlot(plot);
+  const box = bounds(outline(pts, controls, true));
+  const centre: Vec = [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2];
+  const halfWidth = Math.hypot(box.maxX - box.minX, box.maxY - box.minY) / 2;
+  const hiddenShare = (bearing: number, pitch: number): number => {
+    const back = ((bearing + 180) * Math.PI) / 180;
+    const [bx, by] = [Math.sin(back), Math.cos(back)]; // from the plot towards the camera
+    const rise = 1 / Math.tan((pitch * Math.PI) / 180); // how fast a line of sight climbs
+    const strips = new Array<number>(VIEW_STRIPS).fill(0);
+    for (const c of casters) {
+      let [near, far] = [Infinity, -Infinity];
+      let [left, right] = [Infinity, -Infinity];
+      for (const r of c.rings) {
+        for (const [x, y] of r) {
+          const along = (x - centre[0]) * bx + (y - centre[1]) * by;
+          const across = (x - centre[0]) * by - (y - centre[1]) * bx;
+          near = Math.min(near, along);
+          far = Math.max(far, along);
+          left = Math.min(left, across);
+          right = Math.max(right, across);
+        }
+      }
+      // A neighbour can wrap round the plot: what counts is any part of it towards the camera.
+      if (far <= BESIDE_M) continue;
+      const covers = c.z1 - Math.max(near, BESIDE_M) * rise;
+      for (let i = 0; i < VIEW_STRIPS; i++) {
+        const at = ((i + 0.5) / VIEW_STRIPS) * 2 * halfWidth - halfWidth;
+        if (at >= left && at <= right) strips[i] = Math.max(strips[i], Math.min(VIEW_HEIGHT_M, covers));
+      }
+    }
+    return strips.reduce((s, h) => s + h, 0) / (VIEW_STRIPS * VIEW_HEIGHT_M);
+  };
+  let best = { bearing: prefer, pitch: VIEW_PITCHES[0], cost: Infinity };
+  for (const pitch of VIEW_PITCHES) {
+    for (let bearing = 0; bearing < 360; bearing += BEARING_STEP) {
+      const cost = hiddenShare(bearing, pitch) + (1 - Math.cos(((bearing - prefer) * Math.PI) / 180)) * 0.03;
+      if (cost < best.cost) best = { bearing, pitch, cost };
+    }
+    if (best.cost < CLEAR_ENOUGH) break;
+  }
+  return best;
 }
 
 /** Fronts where there are roads; the edge facing most directly away from the main front is the rear. */
@@ -342,6 +445,16 @@ function polygonRings(f: Feature, frame: Frame): PathD[] {
   const g = f.geometry;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
   return polys.flatMap((poly) => poly.map((r) => r.map((c) => toLocal(frame, c as LngLat)).map(([x, y]) => ({ x, y }))));
+}
+
+/** A building's outlines without their courtyards, whichever way round the tile draws them. */
+function outerRings(f: Feature, frame: Frame): Vec[][] {
+  const g = f.geometry;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  return polys.map(([outer]) => {
+    const ring = outer.slice(0, -1).map((c) => toLocal(frame, c as LngLat));
+    return ringArea(ring) > 0 ? ring : ring.reverse();
+  });
 }
 
 function lineStrings(f: Feature, frame: Frame): Vec[][] {

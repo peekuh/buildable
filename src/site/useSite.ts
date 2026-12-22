@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LngLatBounds, type Map as MapLibreMap, type MapSourceDataEvent } from 'maplibre-gl';
 import type { EditorState, Plot, PlotEditor } from '../editor';
-import { BASEMAP_SOURCE, type SiteAnalysis, analyzeSite } from './analyze';
+import { BASEMAP_SOURCE, type SiteAnalysis, analyzeSite, neighbourShadows } from './analyze';
 import { type SiteLayers, type WarningKey, createSiteLayers } from './layers';
 
 const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
@@ -90,6 +90,11 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   useEffect(() => {
     layersRef.current?.setDesignShown(designShown);
   }, [map, editor, designShown]);
+
+  useEffect(() => {
+    const current = plotRef.current;
+    layersRef.current?.setShadows(map && designShown && site && current ? neighbourShadows(map, current, site) : []);
+  }, [map, editor, site, designShown]);
 
   const setAlerts = useCallback((on: boolean) => {
     localStorage.setItem(ALERTS_KEY, on ? 'on' : 'off');

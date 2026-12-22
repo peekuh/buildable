@@ -1,9 +1,16 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { ExpressionSpecification, FilterSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { LngLat } from '../editor';
 import type { SiteAnalysis } from './analyze';
+import { createQuietMap } from './quiet';
 
 const BASEMAP_3D = 'building-3d'; // the basemap's own 3D buildings (OpenFreeMap "liberty")
 const WARN_SOURCE = 'site-warnings';
+const CLEAR_SOURCE = 'site-clear-parts'; // parts of a hidden complex that stand clear of the plot
+const CLEAR_LAYER = 'site-clear-parts';
+const SHADOW_SOURCE = 'site-shadows';
+const SHADOW_LAYER = 'site-shadows';
+const QUIET_3D = '#eef0f3';
 const WARN_LAYERS = ['warn-fill', 'warn-glow', 'warn-core'];
 // Below the plot editor's layers, so the plot and its handles stay on top.
 const BELOW = 'plot-fill';
@@ -19,8 +26,12 @@ export interface SiteLayers {
   update(site: SiteAnalysis | null, focus: WarningKey | null): void;
   /** Show or hide the conflict marks; a focused warning shows either way. */
   setAlerts(on: boolean): void;
-  /** Take the 3D buildings on the plot off the map while a design stands there instead. */
+  /**
+   * While a design stands on the plot: quiet the basemap to pale grey, take the 3D buildings on
+   * the plot out of its way, and let its neighbours cast shadows.
+   */
   setDesignShown(on: boolean): void;
+  setShadows(polygons: LngLat[][][]): void;
   destroy(): void;
 }
 
@@ -35,6 +46,26 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
   const original3dColor = map.getLayer(BASEMAP_3D)
     ? (map.getPaintProperty(BASEMAP_3D, 'fill-extrusion-color') as string | ExpressionSpecification | undefined)
     : undefined;
+
+  const quiet = createQuietMap(map);
+  if (map.getLayer(BASEMAP_3D)) {
+    map.addSource(CLEAR_SOURCE, { type: 'geojson', data: empty() });
+    map.addLayer(
+      {
+        id: CLEAR_LAYER,
+        type: 'fill-extrusion',
+        source: CLEAR_SOURCE,
+        layout: { visibility: 'none' },
+        paint: { 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-color': QUIET_3D },
+      },
+      BASEMAP_3D,
+    );
+  }
+  map.addSource(SHADOW_SOURCE, { type: 'geojson', data: empty() });
+  map.addLayer(
+    { id: SHADOW_LAYER, type: 'fill', source: SHADOW_SOURCE, paint: { 'fill-color': '#1b2430', 'fill-opacity': 0.14, 'fill-antialias': false } },
+    map.getLayer('building') ? 'building' : undefined,
+  );
 
   map.addSource(WARN_SOURCE, { type: 'geojson', data: empty() });
   const before = map.getLayer(BELOW) ? BELOW : undefined;
@@ -77,9 +108,9 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
   let pointedAt = false;
   let designShown = false;
   let crossingIds: number[] = [];
-  let onPlotIds: number[] = [];
+  let touching: number[] = [];
   // Restyling the 3D buildings rebuilds their tiles, so only do it when the result differs.
-  let tinted = '';
+  let tinted = 'false|';
   let hidden = '';
 
   const showMarks = () => {
@@ -87,14 +118,16 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
     for (const id of WARN_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     if (!map.getLayer(BASEMAP_3D) || original3dColor === undefined) return;
     const ids = on ? crossingIds : [];
-    if (ids.join() === tinted) return;
-    tinted = ids.join();
-    map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', ids.length ? ['case', ['in', ['id'], ['literal', ids]], WARN_3D, original3dColor] : original3dColor);
+    const plain = designShown ? QUIET_3D : original3dColor;
+    const key = `${designShown}|${ids.join()}`;
+    if (key === tinted) return;
+    tinted = key;
+    map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', ids.length ? ['case', ['in', ['id'], ['literal', ids]], WARN_3D, plain] : plain);
   };
 
   const hideReplaced = () => {
     if (!map.getLayer(BASEMAP_3D)) return;
-    const ids = designShown ? onPlotIds : [];
+    const ids = designShown ? touching : [];
     if (ids.join() === hidden) return;
     hidden = ids.join();
     const hide: ExpressionSpecification = ['!', ['in', ['id'], ['literal', ids]]];
@@ -102,6 +135,15 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
     const combined = originalFilter ? (['all', originalFilter as ExpressionSpecification, hide] as FilterSpecification) : hide;
     map.setFilter(BASEMAP_3D, ids.length ? combined : originalFilter);
   };
+
+  /** The put-back parts show exactly when the basemap's own 3D buildings do. */
+  const matchClear = () => {
+    if (!map.getLayer(CLEAR_LAYER)) return;
+    const on = designShown && map.getLayoutProperty(BASEMAP_3D, 'visibility') !== 'none';
+    if ((map.getLayoutProperty(CLEAR_LAYER, 'visibility') !== 'none') !== on) map.setLayoutProperty(CLEAR_LAYER, 'visibility', on ? 'visible' : 'none');
+    if (map.getLayer(SHADOW_LAYER)) map.setLayoutProperty(SHADOW_LAYER, 'visibility', on ? 'visible' : 'none');
+  };
+  map.on('styledata', matchClear);
 
   return {
     update(site: SiteAnalysis | null, focus: WarningKey | null) {
@@ -129,7 +171,10 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
 
       pointedAt = focus !== null;
       crossingIds = [...ids];
-      onPlotIds = site?.onPlot ?? [];
+      touching = site?.touching ?? [];
+      const clear = empty();
+      for (const c of site?.clear ?? []) clear.features.push(feature({ base: c.baseM, height: c.heightM }, { type: 'Polygon', coordinates: [[...c.ring, c.ring[0]]] }));
+      (map.getSource(CLEAR_SOURCE) as GeoJSONSource | undefined)?.setData(clear);
       showMarks();
       hideReplaced();
     },
@@ -139,9 +184,21 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
     },
     setDesignShown(on: boolean) {
       designShown = on;
+      quiet.set(on);
+      showMarks();
       hideReplaced();
+      matchClear();
+    },
+    setShadows(polygons) {
+      const shadows = empty();
+      if (polygons.length) shadows.features.push(feature({}, { type: 'MultiPolygon', coordinates: polygons }));
+      (map.getSource(SHADOW_SOURCE) as GeoJSONSource | undefined)?.setData(shadows);
     },
     destroy() {
+      map.off('styledata', matchClear);
+      quiet.set(false);
+      for (const id of [CLEAR_LAYER, SHADOW_LAYER]) if (map.getLayer(id)) map.removeLayer(id);
+      for (const id of [CLEAR_SOURCE, SHADOW_SOURCE]) if (map.getSource(id)) map.removeSource(id);
       for (const id of WARN_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(WARN_SOURCE)) map.removeSource(WARN_SOURCE);
       if (!map.getLayer(BASEMAP_3D)) return;

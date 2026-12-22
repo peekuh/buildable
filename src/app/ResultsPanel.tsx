@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { CELL_COLORS, CELL_LABELS } from '../massing/palette';
 import { PARKING_SPACE_M2 } from '../rules/data';
 import type { Design, DesignId, Evaluation } from '../rules/engine';
 import type { RuleChoices } from '../rules/useRules';
@@ -176,12 +177,30 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
           ))}
         </div>
       )}
+      {d.blocks.length > 0 && <ColorKey design={d} />}
       {d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })} />}
       {d.id === 'A' && d.blocks.length > 0 && (
         <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
       {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
     </>
+  );
+}
+
+/** What the model's colours mean, with how many homes or rooms there are of each size. */
+function ColorKey({ design: d }: { design: Design }) {
+  const counts = new Map<string, number>();
+  for (const b of d.blocks) for (const c of b.cells) counts.set(c.kind, (counts.get(c.kind) ?? 0) + b.floors);
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+      {CELL_LABELS.filter(([kind]) => counts.has(kind)).map(([kind, label]) => (
+        <span key={kind} className="flex items-center gap-1.5">
+          <span className="size-2 rounded-[2px]" style={{ background: CELL_COLORS[kind] }} />
+          {label}
+          {(kind === 'small' || kind === 'medium' || kind === 'large') && <span className="text-foreground tabular-nums">{formatNumber(counts.get(kind) ?? 0)}</span>}
+        </span>
+      ))}
+    </div>
   );
 }
 

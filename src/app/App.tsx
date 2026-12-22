@@ -49,7 +49,7 @@ export function App() {
   }, []);
 
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
-  const { site, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, choices.type !== null, ignoreBoundary);
+  const { site, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, choices.type !== null && editorState.mode === 'editing', ignoreBoundary);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
   const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
 
@@ -74,6 +74,15 @@ export function App() {
   // that closes itself on the same press.
   const hasBuilding = choices.type !== null;
   const plotClosed = editorState.mode === 'editing';
+  // Only the first design moves the camera: after that the view is the user's.
+  const controlsRef = useRef(controls);
+  controlsRef.current = controls;
+  const designOnMap = hasBuilding && plotClosed;
+  useEffect(() => {
+    if (!designOnMap) return;
+    controlsRef.current?.showDesign();
+    return () => controlsRef.current?.hideDesign();
+  }, [designOnMap]);
   useEffect(() => {
     if (!editor || !plotClosed) return;
     const onKey = (e: KeyboardEvent) => {

@@ -8,6 +8,7 @@ import {
 } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { clearestView } from '../site/analyze';
 import { createPlotEditor, type EditorState, type PlotEditor } from '../editor';
 
 // MapLibre 6 resolves its worker beside its own module, which breaks once Vite bundles or
@@ -33,6 +34,7 @@ const SATELLITE_LAYER_ID = 'esri-satellite';
 const ESRI_ATTRIBUTION =
   'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
 const INITIAL_CENTER: [number, number] = [100.5603, 13.7375];
+const FLAT_PITCH = 20;
 const STYLE_TIMEOUT_MS = 20_000;
 // A white sheet over the basemap (below the editor's layers): fading the map means making it opaquer.
 const VEIL_SOURCE_ID = 'basemap-veil';
@@ -54,6 +56,10 @@ export interface MapControls {
   fitPlot(): void;
   topView(): void;
   tiltedView(): void;
+  /** Show a new design: from above it is only a roof, so tilt a flat view and bring in the 3D city. */
+  showDesign(): void;
+  /** Undo what showDesign changed, unless the user has since chosen another basemap. */
+  hideDesign(): void;
 }
 
 interface MapViewProps {
@@ -284,6 +290,27 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
     });
   }, [plotBounds]);
 
+  const switchedTo3dRef = useRef(false);
+  const showDesign = useCallback(() => {
+    const map = mapRef.current;
+    const plot = editorStateRef.current?.plot;
+    const bounds = plotBounds();
+    if (!map || !plot || !bounds) return;
+    if (basemapRef.current === 'default') {
+      changeBasemap('street');
+      switchedTo3dRef.current = true;
+    }
+    if (map.getPitch() >= FLAT_PITCH) return;
+    const view = clearestView(map, plot, map.getBearing() || -28);
+    const fit = map.cameraForBounds(bounds, { padding: 80 });
+    // Further out than the plot needs, so there is room for the height of the building.
+    map.easeTo({ center: bounds.getCenter(), zoom: Math.min(fit?.zoom ?? map.getZoom(), 18.6) - 1.4, bearing: view.bearing, pitch: view.pitch, offset: [0, 120], duration: 1100 });
+  }, [plotBounds, changeBasemap]);
+  const hideDesign = useCallback(() => {
+    if (switchedTo3dRef.current && basemapRef.current === 'street') changeBasemap('default');
+    switchedTo3dRef.current = false;
+  }, [changeBasemap]);
+
   const controls = useMemo<MapControls>(
     () => ({
       basemap,
@@ -293,8 +320,10 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
       fitPlot: zoomToPlot,
       topView: showTopView,
       tiltedView: showTiltedView,
+      showDesign,
+      hideDesign,
     }),
-    [basemap, mapOpacity, changeBasemap, changeMapOpacity, zoomToPlot, showTopView, showTiltedView],
+    [basemap, mapOpacity, changeBasemap, changeMapOpacity, zoomToPlot, showTopView, showTiltedView, showDesign, hideDesign],
   );
 
   useEffect(() => {
