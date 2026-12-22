@@ -9,7 +9,7 @@ import { type Vec, frameAt, toLngLat } from '../editor/geometry';
 import type { BuildingTypeId } from '../rules/data';
 import type { Block, BlockUse, Cut, CutId, DesignId } from '../rules/engine';
 import type { FormId } from '../rules/forms';
-import type { Ray } from '../rules/plan';
+import type { Point3, Ray } from '../editor/ray';
 import { flat, paint, prism } from './geometry';
 import { CELL_COLORS } from './palette';
 import { SUN, groundShadow, roofShadows } from './shadow';
@@ -33,8 +33,6 @@ export interface MassingScene {
   cut: Cut | null;
   cutId: CutId | null;
 }
-
-export type Point3 = [number, number, number];
 
 /** Parts of the building to light up: upright walls by their corners, and roofs. */
 export interface Highlight {

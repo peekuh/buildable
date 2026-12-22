@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import type { Plot } from '../editor';
 import type { Vec } from '../editor/geometry';
-import type { Highlight, Point3 } from '../massing/layer';
-import { type Face, type Plan, type PlanBlock, type Ray, canPull, copyBlock, depthOf, levelZ, moveBlock, movingSides, pickFace, pullSide, removeBlock, setFloors, sideOf, stackBlock } from '../rules/plan';
+import { type Point3, alongLine, onLevel } from '../editor/ray';
+import type { Highlight } from '../massing/layer';
+import { type Face, type Plan, type PlanBlock, canPull, copyBlock, depthOf, levelZ, moveBlock, movingSides, pickFace, pullSide, removeBlock, setFloors, sideOf, stackBlock } from '../rules/plan';
 import type { Building } from '../rules/useRules';
 import { formatNumber } from './format';
 
@@ -35,16 +36,6 @@ const OPEN_MENU = '[data-slot="popover-content"][data-state="open"], [data-slot=
 const PLOT_HANDLES = ['plot-vertex', 'plot-move-handle', 'plot-setback-dot'];
 
 const blockOf = (plan: Plan, id: number) => plan.blocks.find((b) => b.id === id) ?? null;
-
-/** How far along a line through `at` the pointer's ray passes closest to it, in metres. */
-function alongLine(ray: Ray, at: Point3, dir: Point3): number {
-  const r = [0, 1, 2].map((i) => ray.to[i] - ray.from[i]);
-  const w = [0, 1, 2].map((i) => at[i] - ray.from[i]);
-  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const [rr, rd, dd, rw, dw] = [dot(r, r), dot(r, dir), dot(dir, dir), dot(r, w), dot(dir, w)];
-  const flat = rr * dd - rd * rd;
-  return flat < 1e-9 * rr ? 0 : (rd * rw - rr * dw) / flat;
-}
 
 function directionOf(plan: Plan, face: Face): Point3 {
   if (face.edge === 'roof') return [0, 0, 1];
@@ -364,10 +355,8 @@ export function BlockEditor({ map, building, subject, plot }: Props) {
     const floor = grip.at[2];
     const box = map.getCanvas().getBoundingClientRect();
     const ground = (x: number, y: number): Vec | null => {
-      const r = layer.ray(x, y);
-      if (!r || r.to[2] === r.from[2]) return null;
-      const k = (floor - r.from[2]) / (r.to[2] - r.from[2]);
-      return k > 0 ? [r.from[0] + (r.to[0] - r.from[0]) * k, r.from[1] + (r.to[1] - r.from[1]) * k] : null;
+      const ray = layer.ray(x, y);
+      return ray && onLevel(ray, floor);
     };
     const start = { x: e.clientX - box.left, y: e.clientY - box.top };
     const zero = ground(start.x, start.y);

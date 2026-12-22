@@ -7,6 +7,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
   server: { host: true },
+  build: {
+    rollupOptions: {
+      input: { main: path.resolve(import.meta.dirname, 'index.html'), studio: path.resolve(import.meta.dirname, 'studio/index.html') },
+    },
+  },
   // MapLibre 6 resolves its worker relative to its own module; prebundling moves the module and
   // breaks that path ("Worker failed to load").
   optimizeDeps: { exclude: ['maplibre-gl'] },

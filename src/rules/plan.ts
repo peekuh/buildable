@@ -1,5 +1,6 @@
 import { ClipType, EndType, FillRule, JoinType, PolyTreeD, booleanOpDWithPolyTree, inflatePathsD, intersectD, type PathD, type PolyPathD } from 'clipper2-ts';
 import type { Vec } from '../editor/geometry';
+import type { Ray } from '../editor/ray';
 import { ringArea } from '../editor/setback';
 import { type BuildingType, PARKING_FLOOR_M } from './data';
 import type { Block, BlockUse } from './engine';
@@ -157,7 +158,7 @@ export function movingSides(plan: Plan, face: { block: number; edge: number }, a
 }
 
 /** How far one side can move before it or a side next to it gets too short: [inwards, outwards]. */
-function room(ring: Vec[], i: number): [number, number] {
+export function room(ring: Vec[], i: number): [number, number] {
   const n = ring.length;
   const { out, lengthM } = sideOf(ring, i);
   if (lengthM < CURVE_M) return [0, 0];
@@ -188,7 +189,7 @@ export function canPull(ring: Vec[], i: number): boolean {
 }
 
 /** One side moved straight out by `d`; the sides next to it stretch along their own lines. */
-function moveSide(ring: Vec[], i: number, d: number): Vec[] {
+export function moveSide(ring: Vec[], i: number, d: number): Vec[] {
   const n = ring.length;
   const { a, b, out } = sideOf(ring, i);
   const slide = (p: Vec, edge: number): Vec => {
@@ -222,7 +223,8 @@ export function depthOf(ring: Vec[], i: number): number {
   return dot(a, out) - Math.min(...ring.map((p) => dot(p, out)));
 }
 
-const overlap = (a: Vec[], b: Vec[]) => intersectD([toPath(a)], [toPath(b)], FillRule.NonZero, PRECISION).reduce((s, p) => s + Math.abs(ringArea(toRing(p))), 0) > 1;
+/** Whether two outlines share more than an edge. */
+export const overlap = (a: Vec[], b: Vec[]) => intersectD([toPath(a)], [toPath(b)], FillRule.NonZero, PRECISION).reduce((s, p) => s + Math.abs(ringArea(toRing(p))), 0) > 1;
 
 /** Everything standing on a block, directly or on something that does. */
 function standingOn(plan: Plan, id: number): Set<number> {
@@ -307,11 +309,6 @@ export const shiftPlan = (plan: Plan, by: Vec): Plan => ({
   ...plan,
   blocks: plan.blocks.map((b) => ({ ...b, ring: b.ring.map(([x, y]): Vec => [x + by[0], y + by[1]]) })),
 });
-
-export interface Ray {
-  from: [number, number, number];
-  to: [number, number, number];
-}
 
 /** The nearest face a ray meets, and where. */
 export function pickFace(plan: Plan, t: BuildingType, ray: Ray): { face: Face; at: [number, number, number] } | null {
