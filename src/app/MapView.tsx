@@ -213,6 +213,21 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
     };
   }, []);
 
+  // Ctrl/⌘ with + or − zooms the map, not the page. Ctrl+0 stays the browser's, so a page that is
+  // already zoomed can still be reset. A held key repeats faster than an animation could follow.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const step = e.key === '+' || e.key === '=' ? 0.5 : e.key === '-' || e.key === '_' ? -0.5 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const map = mapRef.current;
+      map?.zoomTo(map.getZoom() + step, { duration: 0 });
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   const changeBasemap = useCallback((next: Basemap) => {
     setBasemap(next);
     basemapRef.current = next;
