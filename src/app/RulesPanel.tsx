@@ -1,4 +1,4 @@
-import { Bell, BellOff, Eye, Info } from 'lucide-react';
+import { Bell, BellOff, Check as CheckIcon, ChevronRight, Eye, Info } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -75,6 +75,8 @@ export function RulesPanel({
   onIgnoreBoundary,
 }: Props) {
   const [details, setDetails] = useState<{ open: boolean; focus: string | null }>({ open: false, focus: null });
+  // Kept here rather than in a child so it survives edits to the plot, when the panel briefly closes.
+  const [allOpen, setAllOpen] = useState(false);
   if (!plotDrawn) return null;
   const designs = evaluation?.designs ?? [];
   const selected = designs.find((d) => d.id === choices.design) ?? null;
@@ -144,6 +146,9 @@ export function RulesPanel({
 
   const sorted = [...rows.filter((r) => r.broken), ...rows.filter((r) => !r.broken)];
   const broken = sorted.filter((r) => r.broken);
+  // A muted boundary keeps its bell in reach rather than hiding it behind the fold.
+  const ignoredBoundary = sorted.find((r) => r.boundary && r.ignored) ?? null;
+  const summaryRows = ignoredBoundary ? [...broken, ignoredBoundary] : broken;
   const fixes = broken.flatMap((r) => (r.fix ? [r.fix] : []));
   const designIds = designs.map((d) => d.id);
 
@@ -200,9 +205,20 @@ export function RulesPanel({
             </span>
           </div>
 
-          <ScrollArea className="max-h-[min(46vh,26rem)]">
+          {!evaluation && broken.length === 0 && (
+            <p className="px-2.5 pb-1.5 text-[11px] text-muted-foreground">Pick a building type in the dock.</p>
+          )}
+
+          {evaluation && broken.length === 0 && (
+            <div className="flex items-center gap-1.5 px-2.5 pb-1.5 text-[11px] text-muted-foreground">
+              <CheckIcon className="size-3.5 text-emerald-500" aria-hidden="true" />
+              All rules pass
+            </div>
+          )}
+
+          {summaryRows.length > 0 && (
             <div className="flex flex-col gap-0.5 px-1 pb-1">
-              {sorted.map((row) => (
+              {summaryRows.map((row) => (
                 <RuleRow
                   key={row.key}
                   row={row}
@@ -216,9 +232,48 @@ export function RulesPanel({
                   onOpenDetails={(key) => setDetails({ open: true, focus: key })}
                 />
               ))}
-              {!evaluation && <p className="px-1.5 py-1 text-[11px] text-muted-foreground">Pick a building type in the dock.</p>}
             </div>
-          </ScrollArea>
+          )}
+
+          {evaluation && (
+            <>
+              <div className="px-1">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-expanded={allOpen}
+                  aria-controls="all-rules"
+                  className="h-auto w-full justify-between px-1.5 py-1 text-[11px] font-normal text-muted-foreground hover:text-foreground"
+                  onClick={() => setAllOpen((open) => !open)}
+                >
+                  <span>All {rows.length} rules</span>
+                  <ChevronRight className={cn('size-3 transition-transform', allOpen && 'rotate-90')} aria-hidden="true" />
+                </Button>
+              </div>
+              <div id="all-rules">
+                {allOpen && (
+                  <ScrollArea className="max-h-[min(46vh,26rem)] border-t border-border/60">
+                    <div className="flex flex-col gap-0.5 p-1">
+                      {sorted.map((row) => (
+                        <RuleRow
+                          key={row.key}
+                          row={row}
+                          choices={choices}
+                          ignoreBoundary={ignoreBoundary}
+                          onIgnoreBoundary={onIgnoreBoundary}
+                          onFocusWarning={onFocusWarning}
+                          onShowWarning={onShowWarning}
+                          onChange={onChange}
+                          onApply={apply}
+                          onOpenDetails={(key) => setDetails({ open: true, focus: key })}
+                        />
+                      ))}
+                    </div>
+                  </ScrollArea>
+                )}
+              </div>
+            </>
+          )}
         </Card>
       </PopoverAnchor>
       <PopoverContent

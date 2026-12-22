@@ -156,7 +156,7 @@ export function SearchBox({ onPick }: { onPick(lngLat: [number, number]): void }
 
   return (
     <>
-      <form className="w-[220px] shrink-0" onSubmit={onSubmit} role="search">
+      <form className="w-[clamp(5.5rem,30vw,13.75rem)] shrink-0" onSubmit={onSubmit} role="search">
         <InputGroup>
           <InputGroupAddon>
             <Search />

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { EditorState, PlotEditor } from '../editor';
 import { MapView, type MapControls } from './MapView';
-import { AreaCard } from './AreaCard';
 import { createPortal } from 'react-dom';
 import { Dock } from './Dock';
 import { RulesPanel } from './RulesPanel';
@@ -40,6 +39,7 @@ export function App() {
   const [editorState, setEditorState] = useState<EditorState>(EMPTY_STATE);
   const [controls, setControls] = useState<MapControls | null>(null);
   const [ignoreBoundary, setIgnoreBoundary] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [map, setMap] = useState<MapLibreMap | null>(null);
 
@@ -102,6 +102,31 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [editor, plotClosed, hasBuilding, removeBuilding]);
 
+  // Escape closes the help first, before the editor or the building sees it.
+  useEffect(() => {
+    if (!helpOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setHelpOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [helpOpen]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? '')) return;
+      e.preventDefault();
+      setHelpOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const handlePlacePick = useCallback((lngLat: [number, number]) => {
     mapRef.current?.flyTo({ center: lngLat, zoom: 17, duration: 1400, essential: true });
   }, []);
@@ -116,35 +141,37 @@ export function App() {
       />
       <RoadTags map={map} editor={editor} state={editorState} site={site} />
 
-      <div className="absolute top-3 left-3 z-10 flex w-[272px] flex-col gap-2">
-        <ViewCard
-          controls={controls}
-          alerts={alerts}
-          onAlerts={setAlerts}
-          hasPlot={!!editorState.plot && editorState.plot.vertices.length > 0}
-        />
-        <AreaCard state={editorState} />
-        <RulesPanel
-          evaluation={evaluation}
-          site={site}
-          plotDrawn={!!editorState.plot?.closed && editorState.mode === 'editing'}
-          choices={choices}
-          onChange={changeChoices}
-          onFocusWarning={setFocus}
-          onShowWarning={showWarning}
-          onFixBoundary={fixBoundary}
-          onSetRoadWidth={(edge, w) => editor?.setEdgeRoadWidth(edge, w)}
-          ignoreBoundary={ignoreBoundary}
-          onIgnoreBoundary={setIgnoreBoundary}
-        />
+      <div className="absolute inset-x-2 top-2 z-10 flex max-h-[calc(100dvh-7rem)] flex-col gap-2 overflow-y-auto overscroll-contain [scrollbar-width:thin] sm:contents">
+        <div className="flex w-full flex-col gap-2 sm:absolute sm:top-3 sm:left-3 sm:w-[272px]">
+          <ViewCard
+            controls={controls}
+            alerts={alerts}
+            onAlerts={setAlerts}
+            hasPlot={!!editorState.plot && editorState.plot.vertices.length > 0}
+            state={editorState}
+          />
+          <RulesPanel
+            evaluation={evaluation}
+            site={site}
+            plotDrawn={!!editorState.plot?.closed && editorState.mode === 'editing'}
+            choices={choices}
+            onChange={changeChoices}
+            onFocusWarning={setFocus}
+            onShowWarning={showWarning}
+            onFixBoundary={fixBoundary}
+            onSetRoadWidth={(edge, w) => editor?.setEdgeRoadWidth(edge, w)}
+            ignoreBoundary={ignoreBoundary}
+            onIgnoreBoundary={setIgnoreBoundary}
+          />
+        </div>
+
+        <div className="w-full sm:absolute sm:top-3 sm:right-3 sm:w-80">
+          <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} onRemove={removeBuilding} error={error} hasPlot={hasPlot} />
+        </div>
       </div>
 
-      <div className="absolute top-3 right-3 z-10 w-80">
-        <ResultsPanel evaluation={evaluation} choices={choices} onChange={changeChoices} onRemove={removeBuilding} error={error} hasPlot={hasPlot} />
-      </div>
-
-      <div className="absolute bottom-3 left-3 z-10">
-        <InfoButton />
+      <div className="absolute right-3 bottom-36 z-10 sm:right-14 sm:bottom-8">
+        <InfoButton open={helpOpen} onOpenChange={setHelpOpen} />
       </div>
 
       {map &&
