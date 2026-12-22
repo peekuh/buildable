@@ -1,56 +1,50 @@
-import { Info } from 'lucide-react';
+import { CircleHelp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
-import { Separator } from '@/components/ui/separator';
-import { SOURCES, ZONES } from '../rules/data';
+import { Kbd } from '@/components/ui/kbd';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { HelpPanel } from './HelpPanel';
 
-/** The zone the plot sits in, and where the map data comes from. */
-export function InfoButton() {
-  const zone = ZONES.P5;
-  const source = SOURCES[zone.cite.source];
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="Zone and map sources"
-          className="bg-card shadow-lg shadow-black/30 ring-foreground/15 active:scale-[0.97]"
-        >
-          <Info />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-72 gap-2.5 text-xs">
-        <PopoverHeader>
-          <PopoverTitle className="text-xs">
-            Zone {zone.code} · {zone.name}
-          </PopoverTitle>
-        </PopoverHeader>
-        <div className="flex flex-col gap-1">
-          <Row label="Floor area ratio" value={`${zone.far} : 1`} />
-          <Row label="Open space" value={`${zone.osr * 100}% of floor area`} />
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="text-muted-foreground">{source.name}</span>
-            <a href={source.url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
-              {zone.cite.clause}
-            </a>
-          </div>
-        </div>
-        <Separator />
-        <PopoverDescription className="text-[10px] leading-relaxed">
-          Basemap © OpenFreeMap · data © OpenStreetMap contributors. Satellite imagery © Esri, Maxar, Earthstar Geographics, the GIS User Community.
-        </PopoverDescription>
-      </PopoverContent>
-    </Popover>
-  );
+interface InfoButtonProps {
+  open: boolean;
+  onOpenChange(open: boolean): void;
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+/** The '?' button: opens the help panel, with the zone and map data at its foot. */
+export function InfoButton({ open, onOpenChange }: InfoButtonProps) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right tabular-nums">{value}</span>
-    </div>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Help"
+              className="bg-card dark:bg-card shadow-lg shadow-black/30 ring-foreground/15 active:scale-[0.97]"
+            >
+              <CircleHelp />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          Help
+          <Kbd>?</Kbd>
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        collisionPadding={12}
+        className="w-[min(21rem,calc(100vw-1.5rem))] gap-0 p-0"
+        onKeyDown={(e) => {
+          // Escape is the help panel's first: it closes here instead of reaching the editor or dock.
+          if (e.key === 'Escape') e.stopPropagation();
+        }}
+      >
+        <HelpPanel onClose={() => onOpenChange(false)} />
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { ChevronRight, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -34,9 +34,8 @@ const MIN_PLATE_SLIDER_M2 = 300;
 const CARD = 'bg-card shadow-lg shadow-black/30 ring-foreground/15';
 
 /**
- * The two designs side by side as compact tiles (pick one), and below them one card for the
- * picked design: its remaining figures, the controls that resize it, and its floor schedule.
- * Only the picked design expands, so neither tile is pushed around.
+ * The two designs side by side as small switches (pick one), and below them one card for the
+ * picked design: its form, look and height, with the figures and floor schedule folded away.
  */
 export function ResultsPanel({ evaluation, choices, onChange, onRemove, error, hasPlot }: Props) {
   if (!evaluation) {
@@ -59,16 +58,16 @@ export function ResultsPanel({ evaluation, choices, onChange, onRemove, error, h
       </div>
       {picked && (
         <Card size="sm" className={cn('w-full gap-0 p-0', CARD)}>
-          <div className="flex max-h-[calc(100dvh-17rem)] flex-col gap-2.5 overflow-x-hidden overflow-y-auto overscroll-contain p-2.5">
-              <PickedDesign
-                design={picked}
-                unitWord={evaluation.type.unitWord}
-                typeName={evaluation.type.name}
-                plotAreaM2={evaluation.plotAreaM2}
-                choices={choices}
-                onChange={onChange}
-                onRemove={onRemove}
-              />
+          <div className="flex max-h-[min(60dvh,calc(100dvh-17rem))] flex-col gap-2.5 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin] p-2.5 max-sm:max-h-none max-sm:overflow-visible">
+            <PickedDesign
+              design={picked}
+              unitWord={evaluation.type.unitWord}
+              typeName={evaluation.type.name}
+              plotAreaM2={evaluation.plotAreaM2}
+              choices={choices}
+              onChange={onChange}
+              onRemove={onRemove}
+            />
           </div>
         </Card>
       )}
@@ -83,44 +82,36 @@ function withCap(caps: RuleChoices['maxFloors'], id: DesignId, cap: number | nul
   return next;
 }
 
-/** One design at a glance: name, verdict, and the three numbers that size it. */
+/** One design at a glance: name, verdict, height and floors. */
 function DesignTile({ design: d, selected, onSelect }: { design: Design; selected: boolean; onSelect(): void }) {
   const fails = d.checks.filter((c) => c.status === 'fail').length;
-  const stats = [
-    { label: 'Height', value: `${formatNumber(d.heightM, 1)} m` },
-    { label: 'Floors', value: String(d.floorsAbove) },
-    { label: 'FAR', value: formatNumber(d.far, 2) },
-  ];
   return (
     <button
       type="button"
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        'flex flex-col gap-2 rounded-xl p-2.5 text-left ring-1 transition-[transform,background-color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]',
+        'flex min-w-0 flex-col gap-1.5 rounded-xl p-2 text-left ring-1 transition-[transform,background-color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]',
         CARD,
         selected ? 'bg-secondary/95 ring-foreground/40' : 'hover:bg-card',
       )}
     >
-      <span className="flex items-center gap-1.5 text-xs font-medium">
+      <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
         <span className="grid size-4 shrink-0 place-items-center rounded-sm bg-background/60 text-[10px] text-muted-foreground">{d.id}</span>
         <span className="truncate">{d.name}</span>
-        <Badge variant={d.pass ? 'secondary' : 'destructive'} className="ml-auto px-1.5">
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Badge variant={d.pass ? 'secondary' : 'destructive'} className="h-4 shrink-0 px-1.5 text-[10px]">
           {d.pass ? 'Pass' : `${fails} fail${fails === 1 ? '' : 's'}`}
         </Badge>
+        {d.blocks.length > 0 ? (
+          <span className="truncate tabular-nums">
+            {formatNumber(d.heightM, 1)} m · {d.floorsAbove} floors
+          </span>
+        ) : (
+          <span className="truncate">Doesn't fit</span>
+        )}
       </span>
-      {d.blocks.length > 0 ? (
-        <span className="flex flex-col gap-0.5 text-[11px]">
-          {stats.map((s) => (
-            <span key={s.label} className="flex items-baseline justify-between gap-2">
-              <span className="text-muted-foreground">{s.label}</span>
-              <span className="tabular-nums">{s.value}</span>
-            </span>
-          ))}
-        </span>
-      ) : (
-        <span className="text-[11px] text-muted-foreground">Doesn't fit</span>
-      )}
     </button>
   );
 }
@@ -135,13 +126,16 @@ interface PickedDesignProps {
   onRemove: () => void;
 }
 
-/** The picked design's remaining figures, its height and tower controls, and its floor schedule. */
+/** The picked design's form, look and height, with its figures folded under one Details line. */
 function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange, onRemove }: PickedDesignProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = useId();
   const stats = [
     { label: 'Floor area', value: `${formatNumber(d.totalM2)} m²` },
     { label: 'Top floor', value: `${formatNumber(d.blocks[d.blocks.length - 1]?.areaM2 ?? 0)} m²` },
     ...(d.units != null ? [{ label: unitWord ? unitWord[0].toUpperCase() + unitWord.slice(1) : 'Units', value: formatNumber(d.units) }] : []),
     { label: 'Parking', value: `${formatNumber(d.parkingProvided)} / ${formatNumber(d.parkingRequired)}` },
+    { label: 'FAR', value: formatNumber(d.far, 2) },
   ];
   return (
     <>
@@ -149,10 +143,6 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
         <span className="mr-auto text-xs font-medium">
           {d.id} · {d.name}
         </span>
-        <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
-          Allowed space
-          <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
-        </Label>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-xs" aria-label="Remove building" className="-mr-1 text-muted-foreground hover:text-foreground active:scale-[0.97]" onClick={onRemove}>
@@ -165,16 +155,6 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
           </TooltipContent>
         </Tooltip>
       </div>
-      {d.blocks.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
-          {stats.map((s) => (
-            <span key={s.label} className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-muted-foreground">{s.label}</span>
-              <span className="tabular-nums">{s.value}</span>
-            </span>
-          ))}
-        </div>
-      )}
       <FormPicker design={d} onPick={(form) => {
         const { [d.id]: _, ...plans } = choices.plans;
         onChange({ forms: { ...choices.forms, [d.id]: form }, plans, maxFloors: withCap(choices.maxFloors, d.id, null) });
@@ -194,7 +174,43 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
       {d.id === 'A' && d.form === 'max' && !d.edited && d.blocks.length > 0 && (
         <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
-      {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
+
+      <div className="border-t border-border/60 pt-2">
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-expanded={detailsOpen}
+          aria-controls={detailsId}
+          className="h-auto w-full justify-between px-0 py-0.5 text-[11px] font-normal text-muted-foreground hover:text-foreground"
+          onClick={() => setDetailsOpen((open) => !open)}
+        >
+          Details
+          <ChevronRight className={cn('size-3.5 transition-transform', detailsOpen && 'rotate-90')} aria-hidden="true" />
+        </Button>
+        <div id={detailsId}>
+          {detailsOpen && (
+            <div className="flex flex-col gap-2.5 pt-2">
+              {d.blocks.length > 0 && (
+                <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
+                  {stats.map((s) => (
+                    <span key={s.label} className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-muted-foreground">{s.label}</span>
+                      <span className="tabular-nums">{s.value}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="allowed-space" className="gap-1.5 text-[11px] font-normal text-muted-foreground">
+                  Allowed space
+                </Label>
+                <Switch id="allowed-space" size="sm" checked={choices.showEnvelope} onCheckedChange={(on) => onChange({ showEnvelope: on })} />
+              </div>
+              {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
+            </div>
+          )}
+        </div>
+      </div>
     </>
   );
 }
@@ -229,11 +245,14 @@ function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; ty
   const sum = rows.reduce((s, r) => s + r.sub, 0);
 
   return (
-    <details>
-      <summary className="cursor-pointer text-[11px] text-muted-foreground select-none">
-        Floor schedule · {d.floorsAbove} floors, {formatNumber(sum)} m²
-      </summary>
-      <Table className="mt-1 text-[11px]">
+    <div className="flex flex-col gap-1">
+      <div className="flex items-baseline justify-between gap-2 text-[11px]">
+        <span className="text-muted-foreground">Floor schedule</span>
+        <span className="text-muted-foreground tabular-nums">
+          {d.floorsAbove} floors, {formatNumber(sum)} m²
+        </span>
+      </div>
+      <Table className="text-[11px]">
         <TableHeader>
           <TableRow>
             <TableHead className="h-6 px-1">Floor</TableHead>
@@ -273,7 +292,7 @@ function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; ty
           </TableRow>
         </TableFooter>
       </Table>
-    </details>
+    </div>
   );
 }
 

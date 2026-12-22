@@ -30,6 +30,8 @@ const CLICK_PX = 4;
 const STEP_M = 0.5;
 const FINE_STEP_M = 0.1;
 const ARROW_PX = 58;
+/** Menus and boxes over the map close on Escape before the block is let go. */
+const OPEN_MENU = '[data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]';
 const PLOT_HANDLES = ['plot-vertex', 'plot-move-handle', 'plot-setback-dot'];
 
 const blockOf = (plan: Plan, id: number) => plan.blocks.find((b) => b.id === id) ?? null;
@@ -258,7 +260,7 @@ export function BlockEditor({ map, building, subject, plot }: Props) {
         if (cancelDrag.current) {
           take();
           cancelDrag.current();
-        } else if (grip || picked !== null) {
+        } else if ((grip || picked !== null) && !document.querySelector(OPEN_MENU)) {
           take();
           letGo();
         }
