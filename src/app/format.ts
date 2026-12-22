@@ -1,19 +1,9 @@
 /** Human-readable numbers for the plot readouts. */
 
-const metreFormatter = new Intl.NumberFormat('en-US', {
-  maximumFractionDigits: 1,
-  minimumFractionDigits: 0,
-});
-
 const wahFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 1,
   minimumFractionDigits: 0,
 });
-
-/** `1,234.5 m²` */
-export function formatSquareMetres(areaM2: number): string {
-  return `${metreFormatter.format(areaM2)} m²`;
-}
 
 const numberFormatters = new Map<number, Intl.NumberFormat>();
 

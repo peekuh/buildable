@@ -1,29 +1,37 @@
 import { Card } from '@/components/ui/card';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { EditorState } from '../editor';
-import { formatRaiNganWah, formatSquareMetres } from './format';
+import { formatNumber, formatRaiNganWah } from './format';
 
 interface AreaCardProps {
   state: EditorState;
 }
 
 /**
- * The plot's area, and what the rules leave buildable. Drawing needs no prompts: the cursor shows
- * where a corner can't go, and Escape cancels.
+ * The plot's area, and what its setbacks leave to build on: two whole numbers side by side, with
+ * the area in Thai units on hover. Nothing shows until the plot is closed and has an area.
  */
 export function AreaCard({ state }: AreaCardProps) {
-  // A drawing session starts with an empty plot; don't present readouts until a corner exists.
-  const plot = state.plot && state.plot.vertices.length > 0 ? state.plot : null;
-  const metrics = plot ? state.metrics : null;
-  if (!plot) return null;
+  const { plot, metrics, issues } = state;
+  if (!plot?.closed || !metrics) return null;
 
   return (
-    <Card size="sm" className="w-full gap-1.5 bg-card p-2 shadow-lg shadow-black/30 ring-foreground/15">
-      <Row label="Area" value={metrics ? formatSquareMetres(metrics.areaM2) : '—'} sub={metrics ? formatRaiNganWah(metrics.areaM2) : 'pending'} />
-      {plot.closed && <Row label="Buildable" value={metrics?.buildableM2 != null ? formatSquareMetres(metrics.buildableM2) : '—'} />}
+    <Card size="sm" className="w-full gap-2 bg-card px-2.5 py-2 shadow-lg shadow-black/30 ring-foreground/15">
+      <dl className="grid grid-cols-2 gap-3">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div tabIndex={0} className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Figure label="Plot" m2={metrics.areaM2} />
+            </div>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{formatRaiNganWah(metrics.areaM2)}</TooltipContent>
+        </Tooltip>
+        <Figure label="Buildable" m2={metrics.buildableM2} />
+      </dl>
 
-      {plot && state.issues.length > 0 && (
-        <ul className="flex flex-col gap-0.5 px-0.5 text-[11px] text-destructive" aria-label="Plot issues">
-          {state.issues.map((issue, index) => (
+      {issues.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-[11px] text-destructive" aria-label="Plot issues">
+          {issues.map((issue, index) => (
             <li key={`${issue.kind}-${index}`}>{issue.message}</li>
           ))}
         </ul>
@@ -32,14 +40,14 @@ export function AreaCard({ state }: AreaCardProps) {
   );
 }
 
-function Row({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Figure({ label, m2 }: { label: string; m2: number | null }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 px-0.5 text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right leading-tight tabular-nums">
-        {value}
-        {sub && <span className="block text-[11px] font-normal text-muted-foreground">{sub}</span>}
-      </span>
+    <div>
+      <dt className="text-[11px] text-muted-foreground">{label}</dt>
+      <dd className="text-sm font-medium tabular-nums">
+        {m2 === null ? '—' : formatNumber(m2)}
+        {m2 !== null && <span className="ml-1 text-[11px] font-normal text-muted-foreground">m²</span>}
+      </dd>
     </div>
   );
 }
