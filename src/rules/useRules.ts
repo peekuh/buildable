@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type EditorState, type LngLat, type PlotEditor, edgeSetback } from '../editor';
-import { edgeLength, localPlot } from '../editor/geometry';
+import { edgeLength, localPlot, toLocal } from '../editor/geometry';
 import { type Look, type MassingLayer, createMassingLayer } from '../massing/layer';
 import type { SiteAnalysis } from '../site/analyze';
-import { ASSUMED_ROAD_M, type BuildingTypeId, type ZoneId } from './data';
+import { ASSUMED_ROAD_M, BUILDING_TYPES, type BuildingType, type BuildingTypeId, type ZoneId } from './data';
+import { type Plan, planBlocks, shiftPlan } from './plan';
 import type { FormId } from './forms';
 import type { CutId, DesignId, EdgeInput, Evaluation, RulesInput } from './engine';
 import type { WorkerRequest, WorkerResponse } from './worker';
@@ -29,9 +30,11 @@ export interface RuleChoices {
   towerPlateM2: number | null;
   /** The building form picked per design; absent means the type's typical one. */
   forms: Partial<Record<DesignId, FormId>>;
+  /** Buildings reshaped by hand; `origin` is where their local metres start from. */
+  plans: Partial<Record<DesignId, { plan: Plan; origin: LngLat }>>;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: false, look: 'shape', maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null, forms: {} };
+export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: false, look: 'shape', maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null, forms: {}, plans: {} };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -44,6 +47,26 @@ export const TYPE_COLORS: Record<BuildingTypeId, string> = {
 interface Result {
   evaluation: Evaluation;
   origin: LngLat;
+  /** The edits it was worked out from. */
+  plans: RuleChoices['plans'];
+}
+
+interface Job {
+  input: RulesInput;
+  origin: LngLat;
+  plans: RuleChoices['plans'];
+}
+
+/** The building on the map, for reshaping it by hand. */
+export interface Building {
+  plan: Plan;
+  origin: LngLat;
+  type: BuildingType;
+  layer: MassingLayer;
+  /** Shows a plan at once, without working out its figures; null goes back to the design. */
+  preview(plan: Plan | null): void;
+  /** Keeps a plan as this design's building; null returns it to its form. */
+  keep(plan: Plan | null): void;
 }
 
 /**
@@ -51,7 +74,7 @@ interface Result {
  * The rules run in a worker: one evaluation at a time, always on the latest plot, so a drag stays
  * smooth while the designs follow it.
  */
-export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState, site: SiteAnalysis | null, choices: RuleChoices) {
+export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState, site: SiteAnalysis | null, choices: RuleChoices, onChange: (next: Partial<RuleChoices>) => void) {
   const plot = state.plot?.closed && state.issues.length === 0 ? state.plot : null;
   const stationFound = site?.station && site.station.distanceM <= STATION_RADIUS_M ? site.station : null;
   const nearStation = choices.station === 'auto' ? !!stationFound : choices.station === 'yes';
@@ -59,13 +82,13 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   // The request in flight, and the newest one waiting for it to finish.
-  const flightRef = useRef<{ seq: number; origin: LngLat } | null>(null);
-  const queuedRef = useRef<{ input: RulesInput; origin: LngLat } | null>(null);
+  const flightRef = useRef<{ seq: number; job: Job } | null>(null);
+  const queuedRef = useRef<Job | null>(null);
   const seqRef = useRef(0);
 
-  const send = (job: { input: RulesInput; origin: LngLat }) => {
+  const send = (job: Job) => {
     const seq = ++seqRef.current;
-    flightRef.current = { seq, origin: job.origin };
+    flightRef.current = { seq, job };
     workerRef.current?.postMessage({ seq, input: job.input } satisfies WorkerRequest);
   };
 
@@ -86,7 +109,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         setResult(null);
         setError(e.data.error);
       } else {
-        setResult({ evaluation: e.data.evaluation, origin: flight.origin });
+        setResult({ evaluation: e.data.evaluation, origin: flight.job.origin, plans: flight.job.plans });
         setError(null);
       }
       next();
@@ -129,10 +152,12 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
         lengthM: edgeLength(a, b, controls[i] ?? null),
       };
     });
-    const job = { input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2, forms: choices.forms }, origin: frame.origin };
+    // The plot's first corner is the origin; a building stays where it is when that corner moves.
+    const plans = Object.fromEntries(Object.entries(choices.plans).map(([id, p]) => [id, shiftPlan(p.plan, toLocal(frame, p.origin))]));
+    const job: Job = { plans: choices.plans, input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2, forms: choices.forms, plans }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
-  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2, choices.forms]);
+  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2, choices.forms, choices.plans]);
 
   // The massing layer goes on top of the editor's layers, so it must be added after them.
   const layerRef = useRef<MassingLayer | null>(null);
@@ -148,6 +173,32 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
     };
   }, [map, editor]);
 
+  // While a block is dragged, and until its figures are in, the building shown is the draft.
+  const [draft, setDraft] = useState<{ plan: Plan; kept: RuleChoices['plans'] | null } | null>(null);
+  useEffect(() => {
+    if (draft?.kept && result?.plans === draft.kept) setDraft(null);
+  }, [draft, result]);
+  const picked = result?.evaluation.designs.find((d) => d.id === choices.design) ?? null;
+  const latest = useRef({ choices, onChange, origin: result?.origin });
+  latest.current = { choices, onChange, origin: result?.origin };
+  const preview = useCallback((plan: Plan | null) => setDraft(plan && { plan, kept: null }), []);
+  const keep = useCallback((plan: Plan | null) => {
+    const { choices, onChange, origin } = latest.current;
+    if (!origin) return;
+    const { [choices.design]: _, ...others } = choices.plans;
+    const plans = plan ? { ...others, [choices.design]: { plan, origin } } : others;
+    onChange({ plans });
+    setDraft(plan && { plan, kept: plans });
+  }, []);
+  const building = useMemo<Building | null>(
+    () =>
+      layerReady && layerRef.current && result && picked && picked.blocks.length
+        ? { plan: draft?.plan ?? picked.plan, origin: result.origin, type: BUILDING_TYPES[result.evaluation.type.id], layer: layerRef.current, preview, keep }
+        : null,
+    [layerReady, result, picked, draft, preview, keep],
+  );
+  const draftBlocks = useMemo(() => (draft && result ? planBlocks(draft.plan, BUILDING_TYPES[result.evaluation.type.id]) : null), [draft, result]);
+
   const shownCut = choices.previewCut ?? choices.cut;
   useEffect(() => {
     if (!layerReady) return;
@@ -160,14 +211,14 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
             form: design.form,
             type: result.evaluation.type.id,
             look: choices.look,
-            blocks: design.blocks,
+            blocks: draftBlocks ?? design.blocks,
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
             cutId: shownCut,
           }
         : null,
     );
-  }, [layerReady, result, choices.design, choices.look, choices.showEnvelope, shownCut]);
+  }, [layerReady, result, choices.design, choices.look, choices.showEnvelope, shownCut, draftBlocks]);
 
-  return { evaluation: result?.evaluation ?? null, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
+  return { building, evaluation: result?.evaluation ?? null, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
 }

@@ -27,7 +27,7 @@ export function FormPicker({ design, onPick }: Props) {
   return (
     <div role="group" aria-label="Building form" className="grid grid-cols-3 gap-1">
       {design.options.map((o) => {
-        const picked = o.id === design.form;
+        const picked = o.id === design.form && !design.edited;
         return (
           <button
             key={o.id}

@@ -9,6 +9,7 @@ import { type Vec, frameAt, toLngLat } from '../editor/geometry';
 import type { BuildingTypeId } from '../rules/data';
 import type { Block, BlockUse, Cut, CutId, DesignId } from '../rules/engine';
 import type { FormId } from '../rules/forms';
+import type { Ray } from '../rules/plan';
 import { flat, paint, prism } from './geometry';
 import { CELL_COLORS } from './palette';
 import { SUN, groundShadow, roofShadows } from './shadow';
@@ -33,8 +34,21 @@ export interface MassingScene {
   cutId: CutId | null;
 }
 
+export type Point3 = [number, number, number];
+
+/** Parts of the building to light up: upright walls by their corners, and roofs. */
+export interface Highlight {
+  walls: [Point3, Point3, Point3, Point3][];
+  roofs: { ring: Vec[]; z: number }[];
+}
+
 export interface MassingLayer {
   update(scene: MassingScene | null): void;
+  highlight(parts: Highlight | null): void;
+  /** What is under a point on the map's canvas, as a line through the scene in local metres. */
+  ray(x: number, y: number): Ray | null;
+  /** Where a local point shows on the map's canvas; null when it is behind the camera. */
+  project(p: Point3): { x: number; y: number } | null;
   destroy(): void;
 }
 
@@ -83,6 +97,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
   let renderer: THREE.WebGLRenderer | null = null;
   let model = new THREE.Matrix4();
   let visible = false;
+  let toScreen: THREE.Matrix4 | null = null; // local metres to clip space, as last drawn
 
   const layer: CustomLayerInterface = {
     id: LAYER_ID,
@@ -94,7 +109,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     },
     render(_gl, options) {
       if (!renderer || !visible || map.getZoom() < MIN_ZOOM) return;
-      camera.projectionMatrix = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix).multiply(model);
+      toScreen = camera.projectionMatrix = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix).multiply(model);
       const canvas = map.getCanvas();
       const ratio = map.getPixelRatio();
       for (const [line, px] of [[materials.edges, EDGE_PX], [materials.floors, FLOOR_PX], [materials.outline, FLOOR_PX]] as const) {
@@ -165,6 +180,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     edges: new LineMaterial({ color: EDGE_COLOR }),
     floors: new LineMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.6 }),
     roofShadow: new THREE.MeshBasicMaterial({ color: '#1b2430', transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }),
+    lit: new THREE.MeshBasicMaterial({ color: '#19b27b', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     envelope: new THREE.MeshBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }),
     envelopeLines: new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.35, depthWrite: false }),
     cutLines: new THREE.LineBasicMaterial({ color: CUT_COLORS.road, transparent: true, opacity: 0.95 }),
@@ -267,6 +283,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     map.triggerRepaint();
   };
 
+  let lit: THREE.Mesh | null = null;
   let shown: { blocks: Block[]; name: string; look: Look; heightM: number } | null = null;
   /** Rebuilds the building only when the design itself changed, not for a hovered rule. */
   const setBuilding = (next: MassingScene | null) => {
@@ -277,7 +294,7 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     setShadow(shown && next ? next.origin : null, next?.blocks ?? []);
     const swap = !!shown && before?.name !== shown.name && !reducedMotion.matches;
     const old = building;
-    building = shown && next ? (next.look === 'rooms' ? buildRooms(shown.blocks) : buildShape(shown.blocks)) : null;
+    building = shown && next ? (next.look === 'rooms' && shown.blocks.every((b) => b.cells.length) ? buildRooms(shown.blocks) : buildShape(shown.blocks)) : null;
     if (building) scene.add(building);
     // An edit during a swap lets the swap finish with the new shape.
     if (!swap) {
@@ -340,7 +357,39 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       }
       map.triggerRepaint();
     },
+    highlight(parts) {
+      if (lit) {
+        scene.remove(lit);
+        lit.geometry.dispose();
+        lit = null;
+      }
+      if (parts && (parts.walls.length || parts.roofs.length)) {
+        const walls = parts.walls.flatMap(([a, b, c, d]) => [...a, ...b, ...c, ...a, ...c, ...d]);
+        const shapes = parts.roofs.map((r) => flat([[r.ring]], r.z).toNonIndexed().deleteAttribute('normal').deleteAttribute('uv'));
+        if (walls.length) shapes.push(lineGeometry(walls));
+        lit = new THREE.Mesh(mergeGeometries(shapes), materials.lit);
+        for (const g of shapes) g.dispose();
+        lit.renderOrder = 4;
+        scene.add(lit);
+      }
+      map.triggerRepaint();
+    },
+    ray(x, y) {
+      if (!toScreen || !visible) return null;
+      const { clientWidth: w, clientHeight: h } = map.getCanvas();
+      const back = toScreen.clone().invert();
+      const at = (z: number) => new THREE.Vector3((2 * x) / w - 1, 1 - (2 * y) / h, z).applyMatrix4(back).toArray() as Point3;
+      return { from: at(-1), to: at(1) };
+    },
+    project(p) {
+      if (!toScreen) return null;
+      const v = new THREE.Vector4(p[0], p[1], p[2], 1).applyMatrix4(toScreen);
+      if (v.w <= 0) return null;
+      const { clientWidth: w, clientHeight: h } = map.getCanvas();
+      return { x: ((v.x / v.w + 1) / 2) * w, y: ((1 - v.y / v.w) / 2) * h };
+    },
     destroy() {
+      if (lit) lit.geometry.dispose();
       clear();
       endSwap();
       drop(building);

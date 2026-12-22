@@ -10,6 +10,7 @@ import { trimmedPlot } from '../site/fixBoundary';
 import { RoadTags } from '../site/RoadTags';
 import { ResultsPanel } from './ResultsPanel';
 import { ViewCard } from './ViewCard';
+import { BlockEditor } from './BlockEditor';
 import { InfoButton } from './InfoButton';
 import { useSite } from '../site/useSite';
 import { DEFAULT_CHOICES, type RuleChoices, useRules } from '../rules/useRules';
@@ -33,6 +34,7 @@ const OPEN_OVERLAY = [
   '.plot-edge-popup',
   '.plot-context-menu',
   '[data-road-tag]',
+  '[data-block-active]',
 ].join();
 
 export function App() {
@@ -51,7 +53,7 @@ export function App() {
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
   const { site, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, choices.type !== null && editorState.mode === 'editing', ignoreBoundary);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
-  const { evaluation, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
+  const { building, evaluation, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices, changeChoices);
 
   // With `?debug`, automated checks can make the same choices the panels do.
   useEffect(() => {
@@ -116,6 +118,8 @@ export function App() {
       />
       <RoadTags map={map} editor={editor} state={editorState} site={site} />
 
+      {map && building && createPortal(<BlockEditor map={map} building={building} subject={`${choices.design} ${choices.type}`} plot={editorState.plot} />, map.getContainer())}
+
       <div className="absolute top-3 left-3 z-10 flex w-[272px] flex-col gap-2">
         <ViewCard
           controls={controls}
@@ -153,7 +157,7 @@ export function App() {
             editor={editor}
             state={editorState}
             type={choices.type}
-            onType={(type) => changeChoices({ type, towerPlateM2: null, forms: {}, maxFloors: {} })}
+            onType={(type) => changeChoices({ type, towerPlateM2: null, forms: {}, plans: {}, maxFloors: {} })}
             onRemoveBuilding={removeBuilding}
             onPlace={handlePlacePick}
             station={choices.station}

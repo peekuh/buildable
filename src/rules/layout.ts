@@ -275,7 +275,7 @@ function footOn(rings: Vec[][], p: Vec): Foot {
 
 /** The middle's outline from one foot back to an earlier one, by the shorter way round. */
 function between(rings: Vec[][], from: Foot, to: Foot): Vec[] {
-  if (from.ring !== to.ring) return [from.p, to.p];
+  if (from.ring !== to.ring || from.ring < 0) return [from.p, to.p]; // -1: a point between two middles
   const ring = rings[from.ring];
   const n = ring.length;
   const back = (((from.at - to.at) % n) + n) % n;

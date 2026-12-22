@@ -175,7 +175,10 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
           ))}
         </div>
       )}
-      <FormPicker design={d} onPick={(form) => onChange({ forms: { ...choices.forms, [d.id]: form }, maxFloors: withCap(choices.maxFloors, d.id, null) })} />
+      <FormPicker design={d} onPick={(form) => {
+        const { [d.id]: _, ...plans } = choices.plans;
+        onChange({ forms: { ...choices.forms, [d.id]: form }, plans, maxFloors: withCap(choices.maxFloors, d.id, null) });
+      }} />
       {d.blocks.length > 0 && (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={choices.look} onValueChange={(look) => look && onChange({ look: look as RuleChoices['look'] })} aria-label="Show the design as" className="w-full">
           <ToggleGroupItem value="shape" className="flex-1 text-[11px]">
@@ -187,8 +190,8 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
         </ToggleGroup>
       )}
       {d.blocks.length > 0 && choices.look === 'rooms' && <ColorKey design={d} />}
-      {d.legalFloors > 1 && <FloorSlider design={d} onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })} />}
-      {d.id === 'A' && d.form === 'max' && d.blocks.length > 0 && (
+      {d.legalFloors > 1 && !d.edited && <FloorSlider design={d} onFloorCap={(cap) => onChange({ maxFloors: withCap(choices.maxFloors, d.id, cap) })} />}
+      {d.id === 'A' && d.form === 'max' && !d.edited && d.blocks.length > 0 && (
         <PlateSlider design={d} chosen={choices.towerPlateM2} onChange={(v) => onChange({ towerPlateM2: v })} />
       )}
       {d.blocks.length > 0 && <FloorSchedule design={d} typeName={typeName} plotAreaM2={plotAreaM2} />}
