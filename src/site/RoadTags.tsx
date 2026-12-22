@@ -104,15 +104,15 @@ export function RoadTags({ map, editor, state, site }: { map: MapLibreMap | null
     };
   }, [map]);
 
-  // Re-place the tags whenever the camera moves.
+  // Re-place the open tag whenever the camera moves.
   const [, redraw] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
-    if (!map) return;
+    if (!map || open === null) return;
     map.on('move', redraw);
     return () => {
       map.off('move', redraw);
     };
-  }, [map]);
+  }, [map, open]);
 
   if (!map || !editor || !roads.length) return null;
   return createPortal(

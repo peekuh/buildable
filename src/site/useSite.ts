@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LngLatBounds, type Map as MapLibreMap } from 'maplibre-gl';
+import { LngLatBounds, type Map as MapLibreMap, type MapSourceDataEvent } from 'maplibre-gl';
 import type { EditorState, Plot, PlotEditor } from '../editor';
-import { type SiteAnalysis, analyzeSite } from './analyze';
+import { BASEMAP_SOURCE, type SiteAnalysis, analyzeSite } from './analyze';
 import { type SiteLayers, type WarningKey, createSiteLayers } from './layers';
 
 const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
@@ -21,6 +21,7 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   const layersRef = useRef<SiteLayers | null>(null);
   const plotRef = useRef<Plot | null>(null);
   const alertsRef = useRef(alerts);
+  const staleRef = useRef(false);
   const suppressRef = useRef(suppressAlerts);
   suppressRef.current = suppressAlerts;
 
@@ -30,8 +31,11 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   const run = useCallback(() => {
     const current = plotRef.current;
     if (!map || !editor || !current) return;
+    staleRef.current = false;
     const next = analyzeSite(map, current);
-    setSite(next);
+    // An unchanged result must keep its identity: a new one redraws the map, which goes idle and
+    // asks for another analysis, forever.
+    setSite((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     if (next.suggestedKinds) editor.suggestEdgeKinds(next.suggestedKinds);
   }, [map, editor]);
 
@@ -56,12 +60,26 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     return () => window.clearTimeout(timer);
   }, [plot, run]);
 
-  // Tiles load as the camera moves; the analysis only sees loaded tiles, so read again when idle.
+  // Tiles load as the camera moves; the analysis only sees loaded tiles, so read again once the
+  // map settles after either. Other redraws (a hover, a drag) leave the surroundings as they were.
   useEffect(() => {
     if (!map) return;
-    map.on('idle', run);
+    const onMoveEnd = () => {
+      staleRef.current = true;
+    };
+    const onData = (e: MapSourceDataEvent) => {
+      if (e.sourceId === BASEMAP_SOURCE) staleRef.current = true;
+    };
+    const onIdle = () => {
+      if (staleRef.current) run();
+    };
+    map.on('moveend', onMoveEnd);
+    map.on('sourcedata', onData);
+    map.on('idle', onIdle);
     return () => {
-      map.off('idle', run);
+      map.off('moveend', onMoveEnd);
+      map.off('sourcedata', onData);
+      map.off('idle', onIdle);
     };
   }, [map, run]);
 

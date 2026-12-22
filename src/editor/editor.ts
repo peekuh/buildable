@@ -431,21 +431,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
           properties: { state: invalid ? 'bad' : active ? 'hover' : 'normal' },
           geometry: { type: 'LineString', coordinates: coords },
         });
-        // TestFit only offers moving an edge sideways while it is straight.
-        if (control) continue;
-        const [ax, ay] = px(toLngLat(frame, a));
-        const [bx, by] = px(toLngLat(frame, b));
-        handles.features.push({
-          type: 'Feature',
-          properties: {
-            kind: 'move',
-            active: hover?.kind === 'move-edge' && hover.index === i,
-            angle: (Math.atan2(by - ay, bx - ax) * 180) / Math.PI,
-          },
-          geometry: { type: 'Point', coordinates: toLngLat(frame, edgePoint(a, b, null, 0.5)) },
-        });
       }
-      const sides = sideHandles(plot);
       if (buildable) {
         const ll = (r: Vec[]) => {
           const out = r.map((v) => toLngLat(buildable!.frame, v));
@@ -457,39 +443,71 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
         for (const r of buildable.buildable) {
           setback.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ll(r) } });
         }
-        sides.forEach((h, i) => {
-          handles.features.push({
-            type: 'Feature',
-            properties: {
-              kind: 'setback',
-              active: hover?.kind === 'setback' && hover.index === i,
-              label: formatMetres(edgeSetback(plot!, i)),
-              // Text goes further into the plot, clear of the edge, its label and its handles.
-              anchor: textAnchorToward([-h.outward[0], -h.outward[1]]),
-            },
-            geometry: { type: 'Point', coordinates: h.dotLl },
-          });
-          if (selected?.index === i) return; // the edge's popup stands in for its label
-          handles.features.push({
-            type: 'Feature',
-            properties: { kind: 'edge-kind', active: hover?.kind === 'edge-kind' && hover.index === i, label: plot!.edgeKinds[i] },
-            geometry: { type: 'Point', coordinates: h.labelLl },
-          });
-        });
       }
-      if (selected) placePopup(plot, sides);
-      plot.vertices.forEach((v, i) =>
-        handles.features.push({
-          type: 'Feature',
-          properties: { kind: 'vertex', active: hover?.kind === 'vertex' && hover.index === i, closable: false },
-          geometry: { type: 'Point', coordinates: v },
-        }),
-      );
     }
     if (!selected) popup.hide();
     (map.getSource(SRC_SHAPE) as GeoJSONSource).setData(shape);
     (map.getSource(SRC_SETBACK) as GeoJSONSource).setData(setback);
     (map.getSource(SRC_DRAFT) as GeoJSONSource).setData(draft);
+    if (plot && !drawing) renderHandles(plot);
+    else (map.getSource(SRC_HANDLES) as GeoJSONSource).setData(handles);
+  }
+
+  /**
+   * The finished plot's corners, handles and labels, and its popup. Their places come from screen
+   * projections, so this alone runs again when the camera zooms or turns.
+   */
+  function renderHandles(p: Plot) {
+    const handles = emptyFc();
+    const { frame, pts, controls } = localPlot(p);
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      // TestFit only offers moving an edge sideways while it is straight.
+      if (controls[i]) continue;
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const [ax, ay] = px(p.vertices[i]);
+      const [bx, by] = px(p.vertices[(i + 1) % n]);
+      handles.features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'move',
+          active: hover?.kind === 'move-edge' && hover.index === i,
+          angle: (Math.atan2(by - ay, bx - ax) * 180) / Math.PI,
+        },
+        geometry: { type: 'Point', coordinates: toLngLat(frame, edgePoint(a, b, null, 0.5)) },
+      });
+    }
+    const sides = sideHandles(p);
+    if (buildable) {
+      sides.forEach((h, i) => {
+        handles.features.push({
+          type: 'Feature',
+          properties: {
+            kind: 'setback',
+            active: hover?.kind === 'setback' && hover.index === i,
+            label: formatMetres(edgeSetback(p, i)),
+            // Text goes further into the plot, clear of the edge, its label and its handles.
+            anchor: textAnchorToward([-h.outward[0], -h.outward[1]]),
+          },
+          geometry: { type: 'Point', coordinates: h.dotLl },
+        });
+        if (selected?.index === i) return; // the edge's popup stands in for its label
+        handles.features.push({
+          type: 'Feature',
+          properties: { kind: 'edge-kind', active: hover?.kind === 'edge-kind' && hover.index === i, label: p.edgeKinds[i] },
+          geometry: { type: 'Point', coordinates: h.labelLl },
+        });
+      });
+    }
+    p.vertices.forEach((v, i) =>
+      handles.features.push({
+        type: 'Feature',
+        properties: { kind: 'vertex', active: hover?.kind === 'vertex' && hover.index === i, closable: false },
+        geometry: { type: 'Point', coordinates: v },
+      }),
+    );
+    if (selected) placePopup(p, sides);
     (map.getSource(SRC_HANDLES) as GeoJSONSource).setData(handles);
   }
 
@@ -967,20 +985,23 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
     }
   };
 
-  // Handles and labels are positioned from screen projections, so redraw when the camera changes.
-  const onRotate = () => render();
+  // Zooming and turning move the handles, once per frame however many of the two happen together.
+  // Panning keeps every map-anchored layer in place by itself; only the popup is ours to move.
+  let camera = '';
+  const onCamera = () => {
+    if (!plot || drawing) return;
+    const next = `${map.getZoom()},${map.getBearing()},${map.getPitch()}`;
+    if (next !== camera) renderHandles(plot);
+    else if (selected) placePopup(plot);
+    camera = next;
+  };
 
   map.on('mousemove', onMove);
   map.on('mousedown', onDown);
   map.on('click', onClick);
   map.on('dblclick', onDblClick);
   map.on('contextmenu', onContext);
-  map.on('rotate', onRotate);
-  map.on('pitch', onRotate);
-  map.on('zoom', onRotate);
-  // Panning keeps every map-anchored layer in place by itself; only the popup is ours to move.
-  const onPan = () => plot && !drawing && placePopup(plot);
-  map.on('move', onPan);
+  map.on('move', onCamera);
   canvas.addEventListener('mouseleave', onLeave);
   setCursor();
   window.addEventListener('keydown', onKey);
@@ -1134,10 +1155,7 @@ export const createPlotEditor: CreatePlotEditor = (map: MapLibreMap): PlotEditor
       map.off('click', onClick);
       map.off('dblclick', onDblClick);
       map.off('contextmenu', onContext);
-      map.off('rotate', onRotate);
-      map.off('pitch', onRotate);
-      map.off('zoom', onRotate);
-      map.off('move', onPan);
+      map.off('move', onCamera);
       canvas.removeEventListener('mouseleave', onLeave);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', releaseSpace);

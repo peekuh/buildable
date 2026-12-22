@@ -102,6 +102,9 @@ const ROAD_CLASS_NAME: Record<string, string> = {
 };
 export const roadClassName = (c: string) => ROAD_CLASS_NAME[c] ?? c;
 
+/** The basemap's vector tile source, which everything here is read from. */
+export const BASEMAP_SOURCE = 'openmaptiles';
+
 const ON_PLOT_SHARE = 0.9;
 // A boundary cuts a building when it takes in a real piece of it: at least this much area, reaching
 // at least this far in. Absolute, not a share: a 3 m sliver of a large building is still a cut.
@@ -130,7 +133,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
 
   // ---------------------------------------------------------------- buildings
   const pieces = new Map<number, { paths: PathD[]; heights: number[] }>();
-  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'building' })) {
+  for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'building' })) {
     if (typeof f.id !== 'number') continue;
     const paths = polygonRings(f, frame);
     if (!paths.length || !near(bounds(paths.flat().map((p) => [p.x, p.y])), 1)) continue;
@@ -188,7 +191,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
 
   // ---------------------------------------------------------------- roads
   const roads: { line: Vec[]; ref: RoadRef }[] = [];
-  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' })) {
+  for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'transportation' })) {
     const roadClass = String(f.properties.class);
     if (!(roadClass in ROAD_WIDTH_M)) continue;
     // Bridges (expressways, flyovers) and tunnels pass the plot without giving it access.
@@ -198,7 +201,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     }
   }
   const names: { line: Vec[]; name: string; roadClass: string }[] = [];
-  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation_name' })) {
+  for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'transportation_name' })) {
     const name = (f.properties['name:en'] ?? f.properties.name_en ?? f.properties.name) as string | undefined;
     if (!name) continue;
     for (const line of lineStrings(f, frame)) {
@@ -297,7 +300,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   // Mass-transit stations (BTS / MRT / Airport Rail Link) are railway POIs.
   let station: Station | null = null;
   const closed = [...ring, ring[0]];
-  for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'poi' })) {
+  for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'poi' })) {
     if (f.properties.class !== 'railway' || !STATION_SUBCLASSES[String(f.properties.subclass)] || f.geometry.type !== 'Point') continue;
     const p = toLocal(frame, f.geometry.coordinates as LngLat);
     const d = pointInRing(p, ring) ? 0 : polylineDist(p, closed);
