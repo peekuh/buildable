@@ -44,7 +44,9 @@ export function Gizmo({ view, at, turn, held, heldAngle, onGrip }: Props) {
         <path d={`M${a.x} ${a.y}L${b.x} ${b.y}`} stroke="transparent" strokeWidth={20} strokeLinecap="round" />
         <path d={`M${a.x} ${a.y}L${b.x} ${b.y}`} stroke="#fff" strokeWidth={6} strokeLinecap="round" />
         <path d={`M${a.x} ${a.y}L${b.x} ${b.y}`} stroke={COLORS[grip]} strokeWidth={3} strokeLinecap="round" />
-        <path d="M11 0L-5 -7.5V7.5z" transform={`translate(${b.x} ${b.y}) rotate(${angle})`} fill={COLORS[grip]} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" className="transition-transform group-hover/grip:scale-125" />
+        <g transform={`translate(${b.x} ${b.y}) rotate(${angle})`}>
+          <path d="M11 0L-5 -7.5V7.5z" fill={COLORS[grip]} stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" className="transition-transform group-hover/grip:scale-125" />
+        </g>
       </g>
     );
   };
