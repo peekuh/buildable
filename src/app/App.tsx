@@ -6,7 +6,6 @@ import { AreaCard } from './AreaCard';
 import { createPortal } from 'react-dom';
 import { Dock } from './Dock';
 import { RulesPanel } from './RulesPanel';
-import { BuildingTags } from '../site/BuildingTags';
 import { trimmedPlot } from '../site/fixBoundary';
 import { RoadTags } from '../site/RoadTags';
 import { ResultsPanel } from './ResultsPanel';
@@ -40,8 +39,8 @@ export function App() {
     setMap(next);
   }, []);
 
-  const { site, kept, toggleKeep, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, ignoreBoundary);
   const [choices, setChoices] = useState<RuleChoices>(DEFAULT_CHOICES);
+  const { site, setFocus, showWarning, alerts, setAlerts } = useSite(map, editor, editorState, choices.type !== null, ignoreBoundary);
   const changeChoices = useCallback((next: Partial<RuleChoices>) => setChoices((prev) => ({ ...prev, ...next })), []);
   const { evaluation, computeMs, error, hasPlot, nearStation, stationFound } = useRules(map, editor, editorState, site, choices);
 
@@ -72,7 +71,6 @@ export function App() {
         onControls={setControls}
       />
       <RoadTags map={map} editor={editor} state={editorState} site={site} />
-      <BuildingTags map={map} state={editorState} site={site} kept={kept} onToggleKeep={toggleKeep} />
 
       <div className="absolute top-3 left-3 z-10 flex w-[272px] flex-col gap-2">
         <ViewCard

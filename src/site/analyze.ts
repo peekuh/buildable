@@ -11,14 +11,8 @@ import { ringArea } from '../editor/setback';
  * so buildings can be hidden from the basemap by id.
  */
 export interface SiteAnalysis {
-  /** Buildings at least 90% inside the plot: the user's own, demolished unless kept. */
-  onPlot: SiteBuilding[];
-  /**
-   * Parts of a mapped building that lie on the plot while the rest of it lies outside (OSM maps
-   * some complexes as one building of many parts). They stay on the map: the basemap can only
-   * hide whole buildings.
-   */
-  partsOnPlot: SiteBuilding[];
+  /** Ids of buildings at least 90% inside the plot, which a design would stand in place of. */
+  onPlot: number[];
   /** Building parts the boundary cuts through: usually a mis-drawn boundary. */
   crossing: SiteBuilding[];
   /** Per plot edge: the road running along it, if any. */
@@ -43,10 +37,6 @@ export interface SiteBuilding {
   id: number;
   /** Footprint outer rings, WGS84. */
   rings: LngLat[][];
-  areaM2: number;
-  /** Share of the footprint inside the plot, 0–1. */
-  insideShare: number;
-  heightM: number;
   /**
    * True when this footprint is the whole mapped building. OSM complexes share one id across many
    * parts, so anything styled by id (the basemap's buildings) would reach every part.
@@ -132,23 +122,16 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
   const complete = map.getZoom() >= MIN_ZOOM && corners.every((c) => view.contains(c));
 
   // ---------------------------------------------------------------- buildings
-  const pieces = new Map<number, { paths: PathD[]; heights: number[] }>();
+  const pieces = new Map<number, PathD[]>();
   for (const f of map.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: 'building' })) {
     if (typeof f.id !== 'number') continue;
     const paths = polygonRings(f, frame);
     if (!paths.length || !near(bounds(paths.flat().map((p) => [p.x, p.y])), 1)) continue;
-    const entry = pieces.get(f.id) ?? { paths: [], heights: [] };
-    const h = Number(f.properties.render_height) || 0;
-    for (const p of paths) {
-      entry.paths.push(p);
-      entry.heights.push(h);
-    }
-    pieces.set(f.id, entry);
+    pieces.set(f.id, [...(pieces.get(f.id) ?? []), ...paths]);
   }
-  const onPlot: SiteBuilding[] = [];
-  const partsOnPlot: SiteBuilding[] = [];
+  const onPlot: number[] = [];
   const crossing: SiteBuilding[] = [];
-  for (const [id, { paths, heights }] of pieces) {
+  for (const [id, paths] of pieces) {
     // A building spanning several tiles arrives in pieces (and repeated): merge them.
     const footprint = unionD(paths, FillRule.NonZero, PRECISION);
     const area = Math.abs(footprint.reduce((s, p) => s + areaD(p), 0));
@@ -159,19 +142,8 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     const toRing = (p: PathD) => p.map((q) => toLngLat(frame, [q.x, q.y]));
     const parts = footprint.filter((p) => areaD(p) > 0);
     const whole = parts.length === 1;
-    // Parts of one complex can differ in height: take the tallest piece that lies in the part.
-    const heightOf = (part: PathD) => {
-      const ring = part.map((q): Vec => [q.x, q.y]);
-      let h = 0;
-      paths.forEach((p, k) => {
-        // A piece's own corners lie on the merged outline; its average point lies inside it.
-        const c: Vec = [p.reduce((s, q) => s + q.x, 0) / p.length, p.reduce((s, q) => s + q.y, 0) / p.length];
-        if (p.length && pointInRing(c, ring)) h = Math.max(h, heights[k]);
-      });
-      return h || Math.max(...heights);
-    };
     if (inside / area >= ON_PLOT_SHARE) {
-      onPlot.push({ id, rings: parts.map(toRing), areaM2: area, insideShare: inside / area, heightM: Math.max(...heights), whole: true });
+      onPlot.push(id);
       continue;
     }
     // Mostly outside: judge each separate part (outer ring) on its own.
@@ -183,9 +155,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
       // How far the building reaches past the boundary: its overlap's deepest corner.
       const closedRing = [...ring, ring[0]];
       const depth = overlap.reduce((d, q) => Math.max(d, ...q.map((v) => polylineDist([v.x, v.y], closedRing))), 0);
-      const building = { id, rings: [toRing(part)], areaM2: partArea, insideShare: share, heightM: heightOf(part), whole };
-      if (share >= ON_PLOT_SHARE) partsOnPlot.push(building);
-      else if (partInside > CROSSING_MIN_M2 && depth >= CROSSING_MIN_DEPTH_M) crossing.push(building);
+      if (share < ON_PLOT_SHARE && partInside > CROSSING_MIN_M2 && depth >= CROSSING_MIN_DEPTH_M) crossing.push({ id, rings: [toRing(part)], whole });
     }
   }
 
@@ -309,7 +279,7 @@ export function analyzeSite(map: MapLibreMap, plot: Plot): SiteAnalysis {
     }
   }
 
-  return { onPlot, partsOnPlot, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), station, complete };
+  return { onPlot, crossing, frontage, roadsInside, suggestedKinds: kindsFromFrontage(pts, controls, frontage), station, complete };
 }
 
 /** Fronts where there are roads; the edge facing most directly away from the main front is the rear. */

@@ -5,25 +5,21 @@ import { BASEMAP_SOURCE, type SiteAnalysis, analyzeSite } from './analyze';
 import { type SiteLayers, type WarningKey, createSiteLayers } from './layers';
 
 const SETTLE_MS = 250; // wait for edits to pause before reading the surroundings again
-const ALERTS_KEY = 'buildable-map-alerts';
+const ALERTS_KEY = 'buildable-conflict-marks'; // stored only once the user turns them on or off
 
 /**
  * Keeps a site analysis for the current plot: re-reads the surroundings when the plot settles or
- * new map tiles arrive, draws the result, removes demolished buildings from the basemap, and
- * offers road-facing edges to the editor as fronts. `suppressAlerts` hides the conflict marks
- * while the user has chosen to ignore the boundary conflicts they flag.
+ * new map tiles arrive, draws the result, and offers road-facing edges to the editor as fronts.
+ * `designShown` clears the plot's existing 3D buildings out of the design's way; `suppressAlerts`
+ * hides the conflict marks while the user has chosen to ignore the conflicts they flag.
  */
-export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState, suppressAlerts = false) {
+export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, state: EditorState, designShown: boolean, suppressAlerts: boolean) {
   const [site, setSite] = useState<SiteAnalysis | null>(null);
-  const [kept, setKept] = useState<ReadonlySet<number>>(new Set());
   const [focus, setFocus] = useState<WarningKey | null>(null);
-  const [alerts, setAlerts] = useState(() => localStorage.getItem(ALERTS_KEY) !== 'off');
+  const [alerts, setAlertsState] = useState(() => localStorage.getItem(ALERTS_KEY) === 'on');
   const layersRef = useRef<SiteLayers | null>(null);
   const plotRef = useRef<Plot | null>(null);
-  const alertsRef = useRef(alerts);
   const staleRef = useRef(false);
-  const suppressRef = useRef(suppressAlerts);
-  suppressRef.current = suppressAlerts;
 
   const plot = state.mode === 'editing' && state.plot?.closed && state.issues.length === 0 ? state.plot : null;
   plotRef.current = plot;
@@ -44,7 +40,6 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     if (!map || !editor) return;
     const layers = createSiteLayers(map);
     layersRef.current = layers;
-    layers.setAlerts(alertsRef.current && !suppressRef.current);
     return () => {
       layers.destroy();
       layersRef.current = null;
@@ -84,23 +79,21 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
   }, [map, run]);
 
   useEffect(() => {
-    layersRef.current?.update(site, kept, focus);
-  }, [site, kept, focus]);
+    layersRef.current?.update(site, focus);
+  }, [site, focus]);
+
+  // These also run when the map and editor arrive, since the layers are made then.
+  useEffect(() => {
+    layersRef.current?.setAlerts(alerts && !suppressAlerts);
+  }, [map, editor, alerts, suppressAlerts]);
 
   useEffect(() => {
-    alertsRef.current = alerts;
-    localStorage.setItem(ALERTS_KEY, alerts ? 'on' : 'off');
-    // Ignoring the boundary conflicts hides their marks too, whatever the alerts toggle says.
-    layersRef.current?.setAlerts(alerts && !suppressAlerts);
-  }, [alerts, suppressAlerts]);
+    layersRef.current?.setDesignShown(designShown);
+  }, [map, editor, designShown]);
 
-  const toggleKeep = useCallback((id: number) => {
-    setKept((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const setAlerts = useCallback((on: boolean) => {
+    localStorage.setItem(ALERTS_KEY, on ? 'on' : 'off');
+    setAlertsState(on);
   }, []);
 
   /** Frame a warning's building or road, keeping the user's tilt and rotation, then the plot too. */
@@ -118,5 +111,5 @@ export function useSite(map: MapLibreMap | null, editor: PlotEditor | null, stat
     [map, site],
   );
 
-  return { site, kept, toggleKeep, focus, setFocus, showWarning, alerts, setAlerts };
+  return { site, setFocus, showWarning, alerts, setAlerts };
 }

@@ -118,11 +118,11 @@ export function ViewCard({ controls, alerts, onAlerts, hasPlot }: ViewCardProps)
               </Button>
             </Hint>
           </ButtonGroup>
-          <Hint label={alerts ? 'Hide map marks' : 'Show map marks'} shortcut="A" side="bottom">
+          <Hint label={alerts ? 'Hide boundary conflicts' : 'Show boundary conflicts'} shortcut="A" side="bottom">
             <Button
               variant="outline"
               size="icon"
-              aria-label={alerts ? 'Hide map marks (A)' : 'Show map marks (A)'}
+              aria-label={alerts ? 'Hide boundary conflicts (A)' : 'Show boundary conflicts (A)'}
               aria-pressed={alerts}
               className="active:scale-[0.97] aria-pressed:border-foreground/20 aria-pressed:bg-foreground! aria-pressed:text-background! aria-pressed:hover:bg-foreground! aria-pressed:hover:text-background!"
               onClick={() => onAlerts(!alerts)}

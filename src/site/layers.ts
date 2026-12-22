@@ -2,13 +2,9 @@ import type { Feature, FeatureCollection } from 'geojson';
 import type { ExpressionSpecification, FilterSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { SiteAnalysis } from './analyze';
 
-// The basemap's own building layers (OpenFreeMap "liberty"), which demolished buildings leave.
-const BASEMAP_BUILDING_LAYERS = ['building', 'building-3d'];
-const BASEMAP_3D = 'building-3d';
-const SOURCE = 'site-buildings';
+const BASEMAP_3D = 'building-3d'; // the basemap's own 3D buildings (OpenFreeMap "liberty")
 const WARN_SOURCE = 'site-warnings';
 const WARN_LAYERS = ['warn-fill', 'warn-glow', 'warn-core'];
-const LAYERS = ['site-demolished', 'site-kept', ...WARN_LAYERS];
 // Below the plot editor's layers, so the plot and its handles stay on top.
 const BELOW = 'plot-fill';
 
@@ -20,51 +16,29 @@ const WARN_3D = '#f2b8ab'; // cut buildings in the 3D basemap: a tint, not a hig
 export type WarningKey = 'boundary' | 'crossing' | `road:${number}`;
 
 export interface SiteLayers {
-  update(site: SiteAnalysis | null, kept: ReadonlySet<number>, focus: WarningKey | null): void;
-  /** Show or hide the in-map alerts (demolished and kept outlines stay). */
+  update(site: SiteAnalysis | null, focus: WarningKey | null): void;
+  /** Show or hide the conflict marks; a focused warning shows either way. */
   setAlerts(on: boolean): void;
+  /** Take the 3D buildings on the plot off the map while a design stands there instead. */
+  setDesignShown(on: boolean): void;
   destroy(): void;
 }
 
 /**
- * Draws what the site analysis found, removes demolished buildings from the basemap, and marks
- * each boundary conflict where it is: a thin line with a soft edge along the cut building's
- * outline or the road's centre line, and the building tinted in 3D. Hovering a warning in the
- * panel strengthens its marks.
+ * Marks each boundary conflict where it is: a thin line with a soft edge along the cut building's
+ * outline or the road's centre line, and the building tinted in 3D. The marks are off until the
+ * user turns them on or points at a warning in the panel.
  */
 export function createSiteLayers(map: MapLibreMap): SiteLayers {
-  const original = new Map<string, FilterSpecification | undefined>();
-  for (const id of BASEMAP_BUILDING_LAYERS) if (map.getLayer(id)) original.set(id, map.getFilter(id) ?? undefined);
+  const originalFilter = map.getLayer(BASEMAP_3D) ? (map.getFilter(BASEMAP_3D) ?? null) : null;
   // Liberty paints buildings one plain colour (a string); an expression also fits inside our "case".
   const original3dColor = map.getLayer(BASEMAP_3D)
     ? (map.getPaintProperty(BASEMAP_3D, 'fill-extrusion-color') as string | ExpressionSpecification | undefined)
     : undefined;
 
-  map.addSource(SOURCE, { type: 'geojson', data: empty() });
   map.addSource(WARN_SOURCE, { type: 'geojson', data: empty() });
   const before = map.getLayer(BELOW) ? BELOW : undefined;
-  map.addLayer(
-    {
-      id: 'site-demolished',
-      type: 'line',
-      source: SOURCE,
-      filter: ['==', ['get', 'role'], 'demolished'],
-      paint: { 'line-color': '#475569', 'line-width': 1.5, 'line-dasharray': [2, 2], 'line-opacity': 0.8 },
-    },
-    before,
-  );
-  map.addLayer(
-    {
-      id: 'site-kept',
-      type: 'line',
-      source: SOURCE,
-      filter: ['in', ['get', 'role'], ['literal', ['kept', 'part']]],
-      paint: { 'line-color': '#b45309', 'line-width': 2.5 },
-    },
-    before,
-  );
 
-  // ------------------------------------------------------------------ warnings
   const focused: ExpressionSpecification = ['boolean', ['get', 'focus'], false];
   const lines: FilterSpecification = ['==', ['geometry-type'], 'LineString'];
   map.addLayer(
@@ -100,31 +74,37 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
   if (map.getLayer('plot-edges')) map.moveLayer('warn-core', 'plot-edges');
 
   let alerts = true;
+  let pointedAt = false;
+  let designShown = false;
   let crossingIds: number[] = [];
-  const tint3d = () => {
+  let onPlotIds: number[] = [];
+  // Restyling the 3D buildings rebuilds their tiles, so only do it when the result differs.
+  let tinted = '';
+  let hidden = '';
+
+  const showMarks = () => {
+    const on = alerts || pointedAt;
+    for (const id of WARN_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     if (!map.getLayer(BASEMAP_3D) || original3dColor === undefined) return;
-    const ids = alerts ? crossingIds : [];
+    const ids = on ? crossingIds : [];
+    if (ids.join() === tinted) return;
+    tinted = ids.join();
     map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', ids.length ? ['case', ['in', ['id'], ['literal', ids]], WARN_3D, original3dColor] : original3dColor);
   };
 
-  return {
-    update(site: SiteAnalysis | null, kept: ReadonlySet<number>, focus: WarningKey | null) {
-      const data = empty();
-      const demolished: number[] = [];
-      for (const b of site?.onPlot ?? []) {
-        const role = kept.has(b.id) ? 'kept' : 'demolished';
-        if (role === 'demolished') demolished.push(b.id);
-        for (const ring of b.rings) {
-          data.features.push({ type: 'Feature', properties: { role, id: b.id }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
-        }
-      }
-      for (const b of site?.partsOnPlot ?? []) {
-        for (const ring of b.rings) {
-          data.features.push({ type: 'Feature', properties: { role: 'part', id: b.id }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
-        }
-      }
-      (map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(data);
+  const hideReplaced = () => {
+    if (!map.getLayer(BASEMAP_3D)) return;
+    const ids = designShown ? onPlotIds : [];
+    if (ids.join() === hidden) return;
+    hidden = ids.join();
+    const hide: ExpressionSpecification = ['!', ['in', ['id'], ['literal', ids]]];
+    // The liberty style's building filters are expressions, so they combine with ours under "all".
+    const combined = originalFilter ? (['all', originalFilter as ExpressionSpecification, hide] as FilterSpecification) : hide;
+    map.setFilter(BASEMAP_3D, ids.length ? combined : originalFilter);
+  };
 
+  return {
+    update(site: SiteAnalysis | null, focus: WarningKey | null) {
       const warn = empty();
       const ids = new Set<number>();
       const crossingFocus = focus === 'boundary' || focus === 'crossing';
@@ -147,28 +127,26 @@ export function createSiteLayers(map: MapLibreMap): SiteLayers {
       });
       (map.getSource(WARN_SOURCE) as GeoJSONSource | undefined)?.setData(warn);
 
-      // Tint the cut buildings themselves in the 3D basemap (whole mapped building, by id).
+      pointedAt = focus !== null;
       crossingIds = [...ids];
-      tint3d();
-
-      for (const [id, filter] of original) {
-        if (!map.getLayer(id)) continue;
-        const hide: ExpressionSpecification = ['!', ['in', ['id'], ['literal', demolished]]];
-        // The liberty style's building filters are expressions, so they combine with ours under "all".
-        const combined = filter ? (['all', filter as ExpressionSpecification, hide] as FilterSpecification) : hide;
-        map.setFilter(id, demolished.length ? combined : (filter ?? null));
-      }
+      onPlotIds = site?.onPlot ?? [];
+      showMarks();
+      hideReplaced();
     },
     setAlerts(on: boolean) {
       alerts = on;
-      for (const id of WARN_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-      tint3d();
+      showMarks();
+    },
+    setDesignShown(on: boolean) {
+      designShown = on;
+      hideReplaced();
     },
     destroy() {
-      for (const id of LAYERS) if (map.getLayer(id)) map.removeLayer(id);
-      for (const id of [SOURCE, WARN_SOURCE]) if (map.getSource(id)) map.removeSource(id);
-      for (const [id, filter] of original) if (map.getLayer(id)) map.setFilter(id, filter ?? null);
-      if (map.getLayer(BASEMAP_3D) && original3dColor !== undefined) map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', original3dColor);
+      for (const id of WARN_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(WARN_SOURCE)) map.removeSource(WARN_SOURCE);
+      if (!map.getLayer(BASEMAP_3D)) return;
+      map.setFilter(BASEMAP_3D, originalFilter);
+      if (original3dColor !== undefined) map.setPaintProperty(BASEMAP_3D, 'fill-extrusion-color', original3dColor);
     },
   };
 }
