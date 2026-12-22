@@ -32,6 +32,7 @@ const GLYPHS: Record<StarterId, string> = {
   taper: 'M4 21 9 3h6l5 18zM6 15h12M7.5 9h9',
   stacked: 'M4 21v-5h15v5zM6 16v-5h14v5zM5 11V6h12v5z',
   court: 'M3 4h6v10h6V4h6v16H3z',
+  skyline: 'M2 21h20M4 21V11h4v10M8 21V3h4v18M12 21V8l5 3v10M17 21v-6h3v6',
   twin: 'M5 17V4h5v13M14 17V7h5v10M2 21v-4h20v4z',
 };
 

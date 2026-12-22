@@ -5,7 +5,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { Point3, Ray } from '../editor/ray';
 import { type SolidMesh, buildSolid, partOf } from './mesh';
-import { type Solid, boxAround } from './model';
+import { type Solid, boxAround, outlineOf, placed } from './model';
 
 const SKY = '#eef1f5';
 const BODY = '#f8f7f4';
@@ -13,9 +13,12 @@ const PICKED = '#d9f0e6';
 const EDGE = '#23272d';
 const EDGE_PICKED = '#0b7f56';
 const FLOOR = '#9aa1a8';
+const EDGE_PX = 1.6;
+const FLOOR_OPACITY = 0.75;
 const LIT = '#19b27b';
 const HOME: Point3 = [0.62, -1, 0.62]; // direction from the middle to the camera
-const FIT_ROOM = 1.25;
+const FIT_ROOM = 1.2;
+const FINE_LINES_M = 0.16; // metres per pixel from where lines start to thin out, so far floors don't clog
 const EMPTY_VIEW_M = 60;
 const MOVE_MS = 420;
 
@@ -81,9 +84,9 @@ export class StudioView {
   private readonly materials = {
     body: new THREE.MeshLambertMaterial({ color: BODY, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     picked: new THREE.MeshLambertMaterial({ color: PICKED, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
-    edge: new LineMaterial({ color: EDGE, linewidth: 1.6 }),
+    edge: new LineMaterial({ color: EDGE, linewidth: EDGE_PX, transparent: true }),
     edgePicked: new LineMaterial({ color: EDGE_PICKED, linewidth: 2.2 }),
-    floor: new LineMaterial({ color: FLOOR, linewidth: 1, transparent: true, opacity: 0.75 }),
+    floor: new LineMaterial({ color: FLOOR, linewidth: 1, transparent: true, opacity: FLOOR_OPACITY }),
     lit: new THREE.MeshBasicMaterial({ color: LIT, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   };
 
@@ -215,8 +218,23 @@ export class StudioView {
     if (!solids.length) return this.look(dir, [0, 0, 8], EMPTY_VIEW_M, animate);
     const { min, max } = boxAround(solids);
     const middle = [0, 1, 2].map((i) => (min[i] + max[i]) / 2) as Point3;
-    const size = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
-    this.look(dir, middle, Math.max(24, size), animate);
+    // As close as keeps every outline in the picture.
+    const back = new THREE.Vector3(...dir).normalize();
+    const right = new THREE.Vector3(0, 0, 1).cross(back).normalize();
+    const up = back.clone().cross(right);
+    const tall = Math.tan((this.camera.fov * Math.PI) / 360);
+    const c = new THREE.Vector3();
+    let distance = 0;
+    for (const s of solids) {
+      for (const p of outlineOf(s).ring) {
+        const [x, y] = placed(s, p);
+        for (const z of [s.z, s.z + s.height]) {
+          c.set(x - middle[0], y - middle[1], z - middle[2]);
+          distance = Math.max(distance, c.dot(back) + Math.max(Math.abs(c.dot(up)) / tall, Math.abs(c.dot(right)) / (tall * this.camera.aspect)));
+        }
+      }
+    }
+    this.look(dir, middle, Math.max(24, distance * 2 * tall * Math.min(1, this.camera.aspect)), animate);
   }
 
   dispose() {
@@ -303,6 +321,11 @@ export class StudioView {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
+      const { edge, floor } = this.materials;
+      const near = Math.min(1, FINE_LINES_M / this.metresPerPixel(this.controls.target.toArray() as Point3));
+      edge.linewidth = EDGE_PX * Math.max(0.5, near);
+      edge.opacity = Math.max(0.65, near);
+      floor.opacity = FLOOR_OPACITY * Math.max(0.3, near);
       this.renderer.render(this.scene, this.camera);
       for (const f of this.watchers) f();
     });

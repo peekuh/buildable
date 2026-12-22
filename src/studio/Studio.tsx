@@ -690,9 +690,9 @@ export function Studio() {
   const open = (id: StarterId) => {
     const all = live.current.solids;
     const at: Vec = all.length ? [Math.ceil(boxAround(all).max[0]) + 60, 0] : [0, 0];
-    const made = place(id, at, nextId(all));
+    const made = place(id, at, nextId(all), nextGroup(all));
     choose('pick');
-    change([...all, ...made], made.map((s) => s.id));
+    change([...all, ...made], id === 'skyline' ? [] : made.map((s) => s.id));
     view?.fit(made);
   };
 
