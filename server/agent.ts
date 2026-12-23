@@ -85,6 +85,8 @@ createServer(async (req: IncomingMessage, res: ServerResponse) => {
   const send = (status: number, data: unknown) => {
     if (!res.writableEnded && !res.destroyed) res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(data));
   };
+  // How the Studio finds out whether there is an assistant here.
+  if (req.method === 'GET' && req.url === '/api/agent') return send(200, { ready: true });
   if (req.method !== 'POST' || req.url !== '/api/agent') return send(404, { error: 'Nothing here.' });
   // Only a page of this site can send JSON here without the browser asking first.
   if (!req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'Send JSON.' });
