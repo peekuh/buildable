@@ -48,8 +48,6 @@
   h2 { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.04; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance; }
   section p { margin-top: 14px; color: var(--soft); max-width: 38em; text-wrap: pretty; }
   figure { margin-top: clamp(28px, 3.4vw, 48px); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
-  .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--gap); align-items: center; }
-  .side figure { margin-top: 0; }
 
   footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; max-width: 1440px; margin: 0 auto; padding: clamp(88px, 11vw, 168px) var(--gap) 40px; font-size: 16px; color: var(--soft); }
   footer span:last-child { display: flex; gap: 20px; }
@@ -57,7 +55,6 @@
   @media (max-width: 760px) {
     .hero { height: 88svh; }
     .hero video { top: auto; bottom: 0; height: 62%; object-position: 66% 50%; mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
-    .side { grid-template-columns: 1fr; gap: 28px; }
     /* Screens are too fine to read whole on a phone: show the part that matters, larger. */
     .crop img, .crop video { aspect-ratio: 1; object-fit: cover; object-position: var(--see, 50%) 50%; }
   }
@@ -82,12 +79,10 @@
   </header>
 
   <main>
-    <section class="side">
-      <div>
-        <h2>Draw the plot</h2>
-        <p>Bend a side, slide it, or drag its setback.</p>
-      </div>
-      <figure><video data-clip src="plotting.mp4" poster="plotting-poster.jpg" width="640" height="600" muted loop playsinline preload="none" aria-label="Drawing a plot on the map, bending one side into a curve and dragging a setback"></video></figure>
+    <section>
+      <h2>Draw the plot</h2>
+      <p>Bend a side, slide it, or drag its setback.</p>
+      <figure class="crop"><video data-clip src="plotting.mp4" poster="plotting.webp" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Drawing a plot on the map, bending one side into a curve, sliding another and dragging a setback"></video></figure>
     </section>
 
     <section>
