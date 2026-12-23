@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Buildable</title>
+<meta name="description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
+<meta property="og:title" content="Buildable" />
+<meta property="og:description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
+<meta property="og:image" content="hero.jpg" />
+<style>
+  :root {
+    --bg: #0b0b0c;
+    --panel: #141416;
+    --line: rgb(255 255 255 / 0.09);
+    --ink: #f4f4f5;
+    --muted: #a1a1aa;
+    --faint: #71717a;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-font-smoothing: antialiased; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Inter", Roboto, sans-serif;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+
+  header { padding: 72px 0 36px; }
+  h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.02; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 700; }
+  .lede { font-size: 19px; color: var(--muted); margin: 0; }
+  .cta { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+  .btn { display: inline-flex; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 120ms ease-out, background-color 150ms ease; }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--ink); color: #0b0b0c; }
+  .btn.ghost { border: 1px solid var(--line); }
+  @media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: rgb(255 255 255 / 0.05); } }
+
+  section { padding-top: 88px; }
+  h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.02em; margin: 0 0 18px; }
+  .shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 30px 80px rgb(0 0 0 / 0.5); }
+  .shot img, .shot video { display: block; width: 100%; height: auto; }
+  .narrow { max-width: 760px; }
+
+  footer { padding: 88px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 22px; }
+
+  @media (max-width: 860px) { section { padding-top: 64px; } }
+  @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+</style>
+</head>
+<body>
+  <header class="wrap">
+    <h1>Buildable</h1>
+    <p class="lede">Draw a plot in Bangkok. See what the law lets you build, in 3D.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://buildable.srijansarthak.com">Open the tool</a>
+      <a class="btn ghost" href="https://github.com/peekuh/buildable">GitHub</a>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="shot"><img src="hero.jpg" alt="A 27-floor condominium tower on a curved plot by Asok Montri Road, inside the volume the law allows" /></div>
+  </div>
+
+  <section class="wrap">
+    <h2>Plotting</h2>
+    <div class="shot narrow">
+      <video src="plotting.mp4" poster="plotting-poster.jpg" autoplay muted loop playsinline aria-label="Drawing a plot, bending an edge into a curve, sliding an edge, dragging a setback and opening the edge popup"></video>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>The real site</h2>
+    <div class="shot"><img src="conflicts.jpg" alt="Top view of the plot with a road tag for Asok Montri Road and the plot boundary rule flagged" /></div>
+  </section>
+
+  <section class="wrap">
+    <h2>Rules, from the Royal Gazette</h2>
+    <div class="shot"><img src="rules.jpg" alt="The rule details panel beside the tower, with the road-height rule's cut drawn in orange" /></div>
+  </section>
+
+  <section class="wrap">
+    <h2>Designs</h2>
+    <div class="shot"><img src="sat.jpg" alt="Satellite view of the tower with its floor-by-floor schedule" /></div>
+  </section>
+
+  <footer class="wrap">
+    <div class="row">
+      <span>Built by <a href="https://srijansarthak.com">Srijan</a></span>
+      <span><a href="https://buildable.srijansarthak.com">Live</a> · <a href="https://github.com/peekuh/buildable">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>
