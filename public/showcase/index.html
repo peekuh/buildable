@@ -19,6 +19,8 @@
     --line: #d5dae1;
     --green: #047857;
     --gap: clamp(20px, 4vw, 56px);
+    /* One column for everything. Its height share keeps a heading and its picture on one screen. */
+    --col: min(100% - 2 * var(--gap), 1080px, max(560px, (100svh - 230px) * 1.6));
   }
   * { box-sizing: border-box; margin: 0; }
   html { -webkit-font-smoothing: antialiased; scrollbar-color: #b4bcc6 var(--sky); }
@@ -28,11 +30,11 @@
   :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
   img, video { display: block; width: 100%; height: auto; }
 
-  .hero { position: relative; height: min(100svh, 62vw); min-height: 600px; overflow: hidden; }
-  .hero video { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: 60% 50%; mask-image: linear-gradient(#000 84%, transparent); }
-  .hero .words { position: relative; padding: clamp(40px, 8.5vw, 136px) var(--gap) 0; max-width: 640px; }
-  h1 { font-size: clamp(52px, 7.4vw, 96px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 600; }
-  .hero p { margin-top: 20px; font-size: clamp(18px, 1.6vw, 22px); line-height: 1.4; color: var(--soft); max-width: 19em; text-wrap: balance; }
+  .hero { position: relative; height: min(100svh, 50vw, 860px); min-height: 560px; overflow: hidden; }
+  .hero video { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: 60% 0; mask-image: linear-gradient(#000 84%, transparent); }
+  .hero .words { position: relative; width: var(--col); margin: 0 auto; padding-top: clamp(40px, 6vw, 104px); }
+  h1 { font-size: clamp(48px, 5vw, 76px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 600; }
+  .hero p { margin-top: 20px; font-size: clamp(18px, 1.4vw, 20px); line-height: 1.4; color: var(--soft); max-width: 19em; text-wrap: balance; }
   .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
   .btn { display: inline-flex; align-items: center; height: 46px; padding: 0 20px; border-radius: 12px; font-size: 16px; font-weight: 500; text-decoration: none; background: #fff; transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms; }
   .btn.main { background: var(--green); color: #fff; }
@@ -43,13 +45,13 @@
   .still [data-play], .paused .still [data-pause] { display: none; }
   .paused .still [data-play] { display: block; }
 
-  main { max-width: 1440px; margin: 0 auto; padding: 0 var(--gap); }
-  section { padding-top: clamp(88px, 11vw, 168px); }
-  h2 { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.04; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance; }
-  section p { margin-top: 14px; color: var(--soft); max-width: 38em; text-wrap: pretty; }
-  figure { margin-top: clamp(28px, 3.4vw, 48px); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+  main, footer { width: var(--col); margin: 0 auto; }
+  section { padding-top: clamp(80px, 8vw, 128px); }
+  h2 { font-size: clamp(30px, 2.8vw, 40px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 600; text-wrap: balance; }
+  section p { margin-top: 8px; color: var(--soft); max-width: 38em; text-wrap: pretty; }
+  figure { margin-top: 28px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
 
-  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; max-width: 1440px; margin: 0 auto; padding: clamp(88px, 11vw, 168px) var(--gap) 40px; font-size: 16px; color: var(--soft); }
+  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: clamp(80px, 8vw, 128px) 0 40px; font-size: 16px; color: var(--soft); }
   footer span:last-child { display: flex; gap: 20px; }
 
   @media (max-width: 760px) {
@@ -82,7 +84,7 @@
     <section>
       <h2>Draw the plot</h2>
       <p>Bend a side, slide it, or drag its setback.</p>
-      <figure class="crop"><video data-clip src="plotting.mp4" poster="plotting.webp" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Drawing a plot on the map, bending one side into a curve, sliding another and dragging a setback"></video></figure>
+      <figure class="crop"><video data-clip src="draw-plot.mp4" poster="draw-plot.webp" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Drawing a plot on the map, bending one side into a curve, sliding another and dragging a setback"></video></figure>
     </section>
 
     <section>
