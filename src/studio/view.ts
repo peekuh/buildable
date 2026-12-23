@@ -287,6 +287,16 @@ export class StudioView {
     return this.camera.position.toArray() as Point3;
   }
 
+  /** Whether all of these are in the picture, clear of its edges. */
+  sees(solids: Solid[]): boolean {
+    const { min, max } = boxAround(solids);
+    const [w, h] = [this.host.clientWidth, this.host.clientHeight];
+    return [0, 1, 2, 3, 4, 5, 6, 7].every((i) => {
+      const p = this.project([i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]);
+      return !!p && p.x > 0.04 * w && p.x < 0.96 * w && p.y > 0.04 * h && p.y < 0.9 * h;
+    });
+  }
+
   /** Metres one pixel covers at a point. */
   metresPerPixel(p: Point3): number {
     const d = this.camera.position.distanceTo(new THREE.Vector3(...p));

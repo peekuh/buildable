@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
-  server: { host: true },
+  server: { host: true, proxy: { '/api': 'http://127.0.0.1:5210' } },
   build: {
     rollupOptions: {
       input: { main: path.resolve(import.meta.dirname, 'index.html'), studio: path.resolve(import.meta.dirname, 'studio/index.html') },

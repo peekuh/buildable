@@ -8,6 +8,8 @@ import { Inspector } from './Inspector';
 import { Toolbar, TopBar } from './Toolbar';
 import { FLOOR_M, ROOF, type ShapeId, type Solid, UNDERSIDE, acrossOf, boxAround, boxOf, canPull, drawable, drop, floorsOf, fromOutline, nextGroup, nextId, outOf, plain, renumber, repeat, setAcross, shapeBase, shift, sizeOf, stepBetween, tidyTurn, turnTogether } from './model';
 import { saveSolids } from '../app/saved';
+import { Assistant, type AssistantHandle } from './agent/Assistant';
+import type { Outcome } from './agent/actions';
 import { buildingFor, putOnMap, start } from './start';
 import { type StarterId, place } from './starters';
 import { type Hit, StudioView } from './view';
@@ -41,6 +43,8 @@ const SNAP_M = 1.2;
 const TURN_STEP = 5;
 const CLOSE_PX = 14;
 const DRAFT_ID = 0;
+const PART_MS = 90; // between parts the assistant places
+const ROW_MS = 2200; // and at most this for a whole row
 const NONE: ReadonlySet<number> = new Set();
 const DEG = 180 / Math.PI;
 
@@ -67,8 +71,14 @@ export function Studio() {
   /** The newest copies, what they were copied from, and the row they belong to: Repeat carries it on. */
   const [copied, setCopied] = useState<{ ids: number[]; from: Solid[]; row: number[] } | null>(null);
 
-  const live = useRef({ solids, picked, tool, draft, chip, history, copied });
-  live.current = { solids, picked, tool, draft, chip, history, copied };
+  /** The scene as it was when the assistant started; while set, only it changes things. */
+  const [before, setBefore] = useState<Solid[] | null>(null);
+  const [assistant, setAssistant] = useState(false);
+  const assistantRef = useRef<AssistantHandle>(null);
+  const busy = before !== null;
+
+  const live = useRef({ solids, picked, tool, draft, chip, history, copied, busy, before });
+  live.current = { solids, picked, tool, draft, chip, history, copied, busy, before };
 
   useEffect(() => {
     const v = new StudioView(hostRef.current!);
@@ -471,6 +481,7 @@ export function Studio() {
       (document.activeElement as HTMLElement | null)?.blur();
       const [x, y] = where(e);
       const { tool, draft: d } = live.current;
+      if (live.current.busy) return;
       if (tool === 'pick') {
         const hit = view.pick(x, y);
         if (hit) {
@@ -517,7 +528,7 @@ export function Studio() {
       const [x, y] = where(e);
       const { tool, draft: d } = live.current;
       if (d) return moveDraft(x, y, e.shiftKey);
-      if (cancelRef.current || e.buttons) return;
+      if (cancelRef.current || e.buttons || live.current.busy) return;
       if (tool !== 'pick') return setAim(ground(x, y, e.shiftKey));
       const hit = view.pick(x, y);
       setHover(hit);
@@ -649,6 +660,7 @@ export function Studio() {
       const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
         if (document.querySelector('[data-slot="popover-content"], [data-slot="dropdown-menu-content"]')) return;
+        if (live.current.busy) return assistantRef.current?.stop();
         if (cancelRef.current) cancelRef.current();
         else if (d || tool !== 'pick') choose('pick');
         else if (chip) settle();
@@ -662,6 +674,7 @@ export function Studio() {
         e.preventDefault();
         f();
       };
+      if (live.current.busy && !(!mod && /^[f0t/]$/.test(k))) return;
       if (mod) {
         if (k === 'z') act(() => (d ? choose('pick') : travel(!e.shiftKey)));
         else if (k === 'y') act(() => travel(false));
@@ -690,7 +703,8 @@ export function Studio() {
       if ((e.key === 'Delete' || e.key === 'Backspace') && d && tool === 'draw' && d.stage === 'base') return act(() => (d.pts.length > 1 ? setDraft({ ...d, pts: d.pts.slice(0, -1) }) : choose('draw')));
       if ((e.key === 'Delete' || e.key === 'Backspace') && picked.size) return act(remove);
       if (e.key === 'Tab' && picked.size && document.activeElement === document.body) return act(() => step(e.shiftKey ? -1 : 1));
-      if (k === 'v') act(() => choose('pick'));
+      if (k === '/') act(() => setAssistant(true));
+      else if (k === 'v') act(() => choose('pick'));
       else if (k === 's' || k === 'b') act(() => choose('square'));
       else if (k === 'c') act(() => choose('circle'));
       else if (k === 'l') act(() => choose('draw'));
@@ -724,6 +738,43 @@ export function Studio() {
     view?.fit(made);
   };
 
+  // ----- The assistant -----
+
+  const onStart = () => {
+    const { solids: all, picked: now } = live.current;
+    choose('pick');
+    setPicked(now);
+    setBefore(all);
+    setCopied(null);
+    return { solids: all, picked: now, plot, around: plot?.around ?? [] };
+  };
+  /** Shows what an action did; new parts come one after the other, the way they were made. */
+  const onShow = async ({ solids: next, touched, made }: Outcome, signal: AbortSignal) => {
+    const ids = new Set(touched);
+    const theirs = next.filter((s) => ids.has(s.id));
+    if (view && theirs.length && !view.sees(theirs)) view.fit(buildingFor(next, ids, null) ?? theirs, 'same');
+    const order = new Map(made.map((id, i) => [id, i]));
+    const each = Math.min(PART_MS, ROW_MS / Math.max(1, made.length));
+    const still = document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const from = performance.now(); !still && !signal.aborted; ) {
+      const count = 1 + Math.floor((performance.now() - from) / each);
+      if (count >= made.length) break;
+      setSolids(next.filter((s) => (order.get(s.id) ?? -1) < count));
+      await new Promise((done) => setTimeout(done, Math.max(16, each)));
+    }
+    setSolids(next);
+    setPicked(ids);
+    live.current.solids = next;
+    if (!still) await new Promise((done) => setTimeout(done, PART_MS));
+  };
+  const onEnd = (worked: number[]) => {
+    const { solids: now, before: was } = live.current;
+    // One step for all of it, so one Undo takes it back.
+    if (was && was !== now) setHistory((h) => ({ past: [...h.past, was], future: [] }));
+    setBefore(null);
+    pick(worked);
+  };
+
   const slideFrom = useRef<Solid[] | null>(null);
   const onInspect = (next: Solid, done: boolean) => {
     slideFrom.current ??= live.current.solids;
@@ -741,7 +792,7 @@ export function Studio() {
       {view && (
         <>
           <Lines view={view} guides={guides} outline={draft && tool === 'draw' && draft.stage === 'base' ? { pts: draft.pts, to: draft.to, z: draft.z } : null} aim={aim} />
-          {middle && around && !draft && held?.grip !== 'pull' && (
+          {middle && around && !draft && !busy && held?.grip !== 'pull' && (
             <Gizmo
               view={view}
               at={middle}
@@ -779,13 +830,16 @@ export function Studio() {
         </>
       )}
 
+      <div inert={busy} className={cn('transition-opacity', busy && 'opacity-50')}>
       <TopBar canUndo={history.past.length > 0} canRedo={history.future.length > 0} onUndo={() => travel(true)} onRedo={() => travel(false)} onClear={solids.length ? () => change([], []) : null} onSend={canSend && !draft ? send : null} hasPlot={!!plot} onMap={() => location.assign('/')} empty={!solids.length} />
-      {chosen.length > 0 && !draft && (
+      {chosen.length > 0 && !draft && !busy && (
         <div className="absolute top-4 right-4 z-10">
           <Inspector picked={chosen} onChange={onInspect} onRepeat={isNewest ? goOn : null} onGroup={group} onCopy={copyBeside} onStack={copyOnTop} onDrop={dropDown} onDelete={remove} />
         </div>
       )}
-      <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft} hint={hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
+      <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft && !busy} hint={busy ? <>The assistant is building · <Kbd>Esc</Kbd> to stop</> : hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
+      </div>
+      <Assistant ref={assistantRef} open={assistant} onOpen={setAssistant} busy={busy} picked={picked.size} hasPlot={!!plot} onStart={onStart} onShow={onShow} onEnd={onEnd} />
     </div>
   );
 }

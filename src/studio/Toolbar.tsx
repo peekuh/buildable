@@ -184,6 +184,7 @@ const CONTROLS: [string, ReactNode][] = [
   ['Next part up, down', <><Kbd>Tab</Kbd> <Kbd>Shift</Kbd> <Kbd>Tab</Kbd></>],
   ['Drop down', <Kbd>D</Kbd>],
   ['Finer steps', <>Hold <Kbd>Shift</Kbd></>],
+  ['Build with words', <Kbd>/</Kbd>],
   ['Undo, redo', <><Kbd>Ctrl</Kbd> <Kbd>Z</Kbd> <Kbd>Ctrl</Kbd> <Kbd>Y</Kbd></>],
 ];
 
