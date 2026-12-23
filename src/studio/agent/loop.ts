@@ -66,6 +66,10 @@ export async function runAgent({ messages, request, scene, ask, show, say, signa
   return [...worked].filter((id) => solids.some((s) => s.id === id));
 }
 
+/** Whether this site has an assistant: a copy of it that is only files has none. */
+export const hasServer = (url = '/api/agent'): Promise<boolean> =>
+  fetch(url).then(async (r) => r.ok && (await r.json()).ready === true).catch(() => false);
+
 /** The next message, from this site's server. */
 export async function askServer(messages: Message[], session: string, signal: AbortSignal, url = '/api/agent'): Promise<Message> {
   let res: Response;

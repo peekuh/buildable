@@ -97,11 +97,13 @@ interface ToolbarProps {
   onAbove(): void;
   /** Nothing made yet: say how to begin. */
   empty: boolean;
+  /** This site has an assistant to build with. */
+  canAsk: boolean;
   hint: ReactNode;
 }
 
 /** The one toolbar: pick, base shapes, ready-made buildings and the camera; with what to do next above it. */
-export function Toolbar({ tool, onTool, onStarter, onFit, onAbove, empty, hint }: ToolbarProps) {
+export function Toolbar({ tool, onTool, onStarter, onFit, onAbove, empty, canAsk, hint }: ToolbarProps) {
   return (
     <>
       <div className="pointer-events-none absolute inset-x-0 bottom-5 z-10 flex flex-col items-center gap-3">
@@ -161,7 +163,7 @@ export function Toolbar({ tool, onTool, onStarter, onFit, onAbove, empty, hint }
         </div>
       </div>
       <div className="absolute right-4 bottom-5 z-10 max-sm:top-4 max-sm:bottom-auto">
-        <Help />
+        <Help canAsk={canAsk} />
       </div>
     </>
   );
@@ -169,6 +171,7 @@ export function Toolbar({ tool, onTool, onStarter, onFit, onAbove, empty, hint }
 
 const Rule = () => <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />;
 
+const ASK: [string, ReactNode] = ['Build with words', <Kbd>/</Kbd>];
 const CONTROLS: [string, ReactNode][] = [
   ['Orbit', 'Drag an empty spot, or right-drag'],
   ['Pan', <><Kbd>Shift</Kbd> drag, or middle-drag</>],
@@ -184,11 +187,10 @@ const CONTROLS: [string, ReactNode][] = [
   ['Next part up, down', <><Kbd>Tab</Kbd> <Kbd>Shift</Kbd> <Kbd>Tab</Kbd></>],
   ['Drop down', <Kbd>D</Kbd>],
   ['Finer steps', <>Hold <Kbd>Shift</Kbd></>],
-  ['Build with words', <Kbd>/</Kbd>],
   ['Undo, redo', <><Kbd>Ctrl</Kbd> <Kbd>Z</Kbd> <Kbd>Ctrl</Kbd> <Kbd>Y</Kbd></>],
 ];
 
-function Help() {
+function Help({ canAsk }: { canAsk: boolean }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -199,7 +201,7 @@ function Help() {
       <PopoverContent side="top" align="end" sideOffset={10} className="w-80 gap-0 rounded-2xl p-4 text-xs">
         <h2 className="pb-1 text-sm font-semibold">Controls</h2>
         <dl className="divide-y divide-border/60">
-          {CONTROLS.map(([what, how]) => (
+          {(canAsk ? [...CONTROLS, ASK] : CONTROLS).map(([what, how]) => (
             <div key={what} className="flex items-center justify-between gap-3 py-1.5">
               <dt>{what}</dt>
               <dd className="flex items-center gap-1 text-right text-muted-foreground">{how}</dd>

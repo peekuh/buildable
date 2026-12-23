@@ -10,6 +10,7 @@ import { FLOOR_M, ROOF, type ShapeId, type Solid, UNDERSIDE, acrossOf, boxAround
 import { saveSolids } from '../app/saved';
 import { Assistant, type AssistantHandle } from './agent/Assistant';
 import type { Outcome } from './agent/actions';
+import { hasServer } from './agent/loop';
 import { buildingFor, putOnMap, start } from './start';
 import { type StarterId, place } from './starters';
 import { type Hit, StudioView } from './view';
@@ -74,6 +75,8 @@ export function Studio() {
   /** The scene as it was when the assistant started; while set, only it changes things. */
   const [before, setBefore] = useState<Solid[] | null>(null);
   const [assistant, setAssistant] = useState(false);
+  const [canAsk, setCanAsk] = useState(false);
+  useEffect(() => void hasServer().then(setCanAsk), []);
   const assistantRef = useRef<AssistantHandle>(null);
   const busy = before !== null;
 
@@ -848,9 +851,9 @@ export function Studio() {
           <Inspector picked={chosen} onChange={onInspect} onRepeat={isNewest ? goOn : null} onGroup={group} looseIn={loose.length} onGroupAll={groupAll} onCopy={copyBeside} onStack={copyOnTop} onDrop={dropDown} onDelete={remove} />
         </div>
       )}
-      <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft && !busy} hint={busy ? <>The assistant is building · <Kbd>Esc</Kbd> to stop</> : hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
+      <Toolbar canAsk={canAsk} tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft && !busy} hint={busy ? <>The assistant is building · <Kbd>Esc</Kbd> to stop</> : hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
       </div>
-      <Assistant ref={assistantRef} open={assistant} onOpen={setAssistant} busy={busy} picked={picked.size} hasPlot={!!plot} onStart={onStart} onShow={onShow} onEnd={onEnd} />
+      {canAsk && <Assistant ref={assistantRef} open={assistant} onOpen={setAssistant} busy={busy} picked={picked.size} hasPlot={!!plot} onStart={onStart} onShow={onShow} onEnd={onEnd} />}
     </div>
   );
 }
