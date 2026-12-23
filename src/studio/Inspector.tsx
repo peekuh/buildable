@@ -11,6 +11,9 @@ interface Props {
   /** Carries on the row the picked copy started; null when it isn't the newest copy. */
   onRepeat: ((times: number) => void) | null;
   onGroup(on: boolean): void;
+  /** How many parts the building has when the picked ones are loose in it; 0 otherwise. */
+  looseIn: number;
+  onGroupAll(): void;
   onCopy(): void;
   onStack(): void;
   onDrop(): void;
@@ -22,13 +25,21 @@ const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const fine = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1, useGrouping: false });
 
 /** Everything about the picked solid that can be set by number. */
-export function Inspector({ picked, onChange, onRepeat, onGroup, onCopy, onStack, onDrop, onDelete }: Props) {
+export function Inspector({ picked, onChange, onRepeat, onGroup, looseIn, onGroupAll, onCopy, onStack, onDrop, onDelete }: Props) {
   const [s] = picked;
   if (!s) return null;
   const { w, d } = sizeOf(s.base);
   const area = picked.reduce((sum, p) => sum + floorAreaOf(p), 0);
   return (
     <aside aria-label="Picked shape" className="flex w-60 flex-col gap-4 rounded-2xl bg-card p-4 text-xs shadow-xl shadow-slate-900/10 ring-1 ring-foreground/5">
+      {looseIn > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-muted-foreground">{looseIn} loose parts</p>
+          <Button variant="secondary" size="xs" title="Make it one building, picked with one click" onClick={onGroupAll}>
+            Group all
+          </Button>
+        </div>
+      )}
       {picked.length === 1 ? (
         <>
           <Section title="Size">
