@@ -329,6 +329,27 @@ export function neighbourShadows(map: MapLibreMap, plot: Plot, site: SiteAnalysi
   return groundShadow(casters).map((polygon) => polygon.map((r) => [...r, r[0]].map((v) => toLngLat(frame, v))));
 }
 
+const NEARBY_M = 60;
+const MOST_NEARBY = 30;
+
+/** The buildings closest to a plot, the nearest first. */
+export function nearbyBuildings(map: MapLibreMap, plot: Plot, site: SiteAnalysis | null): { ring: LngLat[]; baseM: number; topM: number }[] {
+  const { frame, casters } = neighbours(map, plot, site);
+  const { pts, controls } = localPlot(plot);
+  const edge = outline(pts, controls, true);
+  edge.push(edge[0]);
+  const seen = new Set<string>(); // tiles overlap, and give what stands on their border twice
+  return casters
+    .flatMap((c) => c.rings.map((ring) => ({ ring, c, away: Math.min(...ring.map((p) => polylineDist(p, edge))) })))
+    .filter(({ ring, c, away }) => {
+      const key = `${ring[0].map((v) => Math.round(v))} ${c.z1}`;
+      return away < NEARBY_M && !seen.has(key) && seen.add(key);
+    })
+    .sort((a, b) => a.away - b.away)
+    .slice(0, MOST_NEARBY)
+    .map(({ ring, c }) => ({ ring: ring.map((v) => toLngLat(frame, v)), baseM: c.z0, topM: c.z1 }));
+}
+
 const BEARING_STEP = 15;
 const VIEW_PITCHES = [60, 50, 40]; // lower first: they show the building best, steeper ones see over neighbours
 const VIEW_STRIPS = 9;

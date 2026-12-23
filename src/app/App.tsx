@@ -11,12 +11,13 @@ import { ResultsPanel } from './ResultsPanel';
 import { ViewCard } from './ViewCard';
 import { BlockEditor } from './BlockEditor';
 import { OwnEditor } from './OwnEditor';
-import { type SavedMap, loadMap, saveMap } from './saved';
+import { type SavedMap, loadMap, saveMap, saveNearby } from './saved';
 import { frameAt, localPlot, toLngLat, toLocal } from '../editor/geometry';
 import type { Solid } from '../studio/model';
 import { type Own, alongRoad, centreOf, middleOf, near, ownFrom, pose } from '../studio/own';
 import { planSolids } from '../studio/fromPlan';
 import { InfoButton } from './InfoButton';
+import { nearbyBuildings } from '../site/analyze';
 import { useSite } from '../site/useSite';
 import { DEFAULT_CHOICES, type RuleChoices, useRules } from '../rules/useRules';
 import './styles.css';
@@ -112,6 +113,8 @@ export function App() {
   const leaving = useRef(false);
   const leave = useCallback((to: string, more?: Partial<SavedMap>) => {
     save(more);
+    const { map, plot, site } = saveRef.current;
+    if (map && plot?.closed) saveNearby(nearbyBuildings(map, plot, site));
     leaving.current = true;
     location.assign(to);
   }, [save]);
@@ -122,8 +125,8 @@ export function App() {
   }, []);
   const editorRef = useRef(editor);
   editorRef.current = editor;
-  const saveRef = useRef({ map, choices, plot: plotNow });
-  saveRef.current = { map, choices, plot: plotNow };
+  const saveRef = useRef({ map, choices, plot: plotNow, site });
+  saveRef.current = { map, choices, plot: plotNow, site };
   useEffect(() => {
     if (!map || !editor) return;
     const timer = setTimeout(() => save(), SAVE_AFTER_MS);

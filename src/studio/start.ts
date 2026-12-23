@@ -1,4 +1,4 @@
-import { loadMap, loadSolids, saveMap, saveSolids } from '../app/saved';
+import { loadMap, loadNearby, loadSolids, saveMap, saveSolids } from '../app/saved';
 import type { LngLat } from '../editor/contract';
 import { type Vec, densifyEdge, frameAt, localPlot, toLngLat, toLocal } from '../editor/geometry';
 import { type Solid, bounds, boxAround, fromOutline, nextGroup, nextId, placed, renumber, shift, turnTogether } from './model';
@@ -13,6 +13,8 @@ export interface PlotHere {
   outline: Vec[];
   /** The sides along a road. */
   roads: Vec[][];
+  /** Real buildings beside it. */
+  around: { ring: Vec[]; base: number; top: number }[];
 }
 
 interface Start {
@@ -27,6 +29,7 @@ interface Start {
 
 const SITE_KEY = 'buildable-site';
 const APART_M = 40;
+const AROUND_M = 150; // farther off, they were saved for another plot
 
 /** Whether the Studio still has the building on the map, though maybe changed since. */
 const stillHere = (own: Own, solids: Solid[]) =>
@@ -95,12 +98,15 @@ function begin(): Start {
 
   const [ox, oy] = toLocal(frame, at);
   const here = ([x, y]: Vec): Vec => pose({ x: anchor[0], y: anchor[1], turn: -turn }, [x - ox, y - oy]);
+  const nearby = loadNearby()
+    .map((b) => ({ ring: b.ring.map((p) => here(toLocal(frame, p))), base: b.baseM, top: b.topM }))
+    .filter((b) => near(pts.map(here), centreOf(b.ring), AROUND_M));
   // Each side without its far corner, which is the next one's first.
   const sides = pts.map((p, i) => densifyEdge(p, pts[(i + 1) % pts.length], controls[i]).map(here));
   return {
     solids,
     picked,
-    plot: { anchor, at, turn, outline: sides.flat(), roads: sides.map((s, i) => [...s, sides[(i + 1) % sides.length][0]]).filter((_, i) => map.plot!.edgeKinds[i] === 'front') },
+    plot: { anchor, at, turn, outline: sides.flat(), roads: sides.map((s, i) => [...s, sides[(i + 1) % sides.length][0]]).filter((_, i) => map.plot!.edgeKinds[i] === 'front'), around: nearby },
     opened,
     parking,
   };

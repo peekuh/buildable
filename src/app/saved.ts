@@ -38,6 +38,32 @@ export function saveMap(next: SavedMap) {
   }
 }
 
+/** A real building near the plot, for the Studio to know what stands there. */
+export interface Nearby {
+  ring: LngLat[];
+  baseM: number;
+  topM: number;
+}
+
+const NEARBY_KEY = 'buildable-nearby';
+
+export function loadNearby(): Nearby[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NEARBY_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveNearby(nearby: Nearby[]) {
+  try {
+    localStorage.setItem(NEARBY_KEY, JSON.stringify(nearby));
+  } catch {
+    // As above.
+  }
+}
+
 const STUDIO_KEY = 'buildable-studio';
 
 export function loadSolids(): Solid[] {
