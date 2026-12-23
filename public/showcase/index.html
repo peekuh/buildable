@@ -4,94 +4,140 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Buildable</title>
-<meta name="description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
+<meta name="description" content="Draw a plot in Bangkok, see what the law lets you build, and shape the building yourself." />
+<meta name="theme-color" content="#eef1f5" />
 <meta property="og:title" content="Buildable" />
-<meta property="og:description" content="Draw a plot in Bangkok and see what the law lets you build, in 3D." />
-<meta property="og:image" content="hero.jpg" />
+<meta property="og:description" content="Draw a plot in Bangkok, see what the law lets you build, and shape the building yourself." />
+<meta property="og:image" content="https://buildable.srijansarthak.com/showcase/card.jpg" />
+<link rel="preload" href="geist.woff2" as="font" type="font/woff2" crossorigin />
 <style>
+  @font-face { font-family: Geist; src: url(geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
   :root {
-    --bg: #0b0b0c;
-    --panel: #141416;
-    --line: rgb(255 255 255 / 0.09);
-    --ink: #f4f4f5;
-    --muted: #a1a1aa;
-    --faint: #71717a;
+    --sky: #eef1f5; /* the Studio's own sky, so its pictures run into the page */
+    --ink: #17191c;
+    --soft: #545b64;
+    --line: #d5dae1;
+    --green: #047857;
+    --gap: clamp(20px, 4vw, 56px);
   }
-  * { box-sizing: border-box; }
-  html { -webkit-font-smoothing: antialiased; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Inter", Roboto, sans-serif;
-  }
-  a { color: inherit; }
-  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+  * { box-sizing: border-box; margin: 0; }
+  html { -webkit-font-smoothing: antialiased; scrollbar-color: #b4bcc6 var(--sky); }
+  body { background: var(--sky); color: var(--ink); font: 400 18px/1.5 Geist, sans-serif; }
+  ::selection { background: #bfe8d6; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+  img, video { display: block; width: 100%; height: auto; }
 
-  header { padding: 72px 0 36px; }
-  h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.02; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 700; }
-  .lede { font-size: 19px; color: var(--muted); margin: 0; }
-  .cta { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
-  .btn { display: inline-flex; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 120ms ease-out, background-color 150ms ease; }
+  .hero { position: relative; height: min(100svh, 62vw); min-height: 600px; overflow: hidden; }
+  .hero video { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: 60% 50%; mask-image: linear-gradient(#000 84%, transparent); }
+  .hero .words { position: relative; padding: clamp(40px, 8.5vw, 136px) var(--gap) 0; max-width: 640px; }
+  h1 { font-size: clamp(52px, 7.4vw, 96px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 600; }
+  .hero p { margin-top: 20px; font-size: clamp(18px, 1.6vw, 22px); line-height: 1.4; color: var(--soft); max-width: 19em; text-wrap: balance; }
+  .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+  .btn { display: inline-flex; align-items: center; height: 46px; padding: 0 20px; border-radius: 12px; font-size: 16px; font-weight: 500; text-decoration: none; background: #fff; transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms; }
+  .btn.main { background: var(--green); color: #fff; }
   .btn:active { transform: scale(0.97); }
-  .btn.primary { background: var(--ink); color: #0b0b0c; }
-  .btn.ghost { border: 1px solid var(--line); }
-  @media (hover: hover) and (pointer: fine) { .btn.ghost:hover { background: rgb(255 255 255 / 0.05); } }
+  @media (hover: hover) { .btn:hover { background: #f8fafb; } .btn.main:hover { background: #065f46; } }
+  .still { position: absolute; right: var(--gap); bottom: 20px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: #fff; color: var(--ink); cursor: pointer; }
+  .still svg { width: 16px; height: 16px; fill: currentColor; }
+  .still [data-play], .paused .still [data-pause] { display: none; }
+  .paused .still [data-play] { display: block; }
 
-  section { padding-top: 88px; }
-  h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.02em; margin: 0 0 18px; }
-  .shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 30px 80px rgb(0 0 0 / 0.5); }
-  .shot img, .shot video { display: block; width: 100%; height: auto; }
-  .narrow { max-width: 760px; }
+  main { max-width: 1440px; margin: 0 auto; padding: 0 var(--gap); }
+  section { padding-top: clamp(88px, 11vw, 168px); }
+  h2 { font-size: clamp(34px, 4.6vw, 64px); line-height: 1.04; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance; }
+  section p { margin-top: 14px; color: var(--soft); max-width: 38em; text-wrap: pretty; }
+  figure { margin-top: clamp(28px, 3.4vw, 48px); border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+  .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--gap); align-items: center; }
+  .side figure { margin-top: 0; }
 
-  footer { padding: 88px 0 48px; color: var(--faint); font-size: 14px; }
-  footer .row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 22px; }
+  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; max-width: 1440px; margin: 0 auto; padding: clamp(88px, 11vw, 168px) var(--gap) 40px; font-size: 16px; color: var(--soft); }
+  footer span:last-child { display: flex; gap: 20px; }
 
-  @media (max-width: 860px) { section { padding-top: 64px; } }
+  @media (max-width: 760px) {
+    .hero { height: 88svh; }
+    .hero video { top: auto; bottom: 0; height: 62%; object-position: 66% 50%; mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+    .side { grid-template-columns: 1fr; gap: 28px; }
+    /* Screens are too fine to read whole on a phone: show the part that matters, larger. */
+    .crop img, .crop video { aspect-ratio: 1; object-fit: cover; object-position: var(--see, 50%) 50%; }
+  }
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 </style>
 </head>
 <body>
-  <header class="wrap">
-    <h1>Buildable</h1>
-    <p class="lede">Draw a plot in Bangkok. See what the law lets you build, in 3D.</p>
-    <div class="cta">
-      <a class="btn primary" href="https://buildable.srijansarthak.com">Open the tool</a>
-      <a class="btn ghost" href="https://github.com/peekuh/buildable">GitHub</a>
+  <header class="hero">
+    <video data-clip src="skyline.mp4" poster="skyline.webp" muted loop playsinline preload="auto" aria-label="A turning model skyline of twelve buildings, all made in the Studio"></video>
+    <div class="words">
+      <h1>Buildable</h1>
+      <p>Draw a plot in Bangkok. See what the law allows. Shape the building yourself.</p>
+      <div class="go">
+        <a class="btn main" href="/">Open the map</a>
+        <a class="btn" href="/studio/">Open the Studio</a>
+      </div>
     </div>
+    <button class="still" type="button" aria-label="Pause the clips">
+      <svg data-pause viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z" /></svg>
+      <svg data-play viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" /></svg>
+    </button>
   </header>
 
-  <div class="wrap">
-    <div class="shot"><img src="hero.jpg" alt="A 27-floor condominium tower on a curved plot by Asok Montri Road, inside the volume the law allows" /></div>
-  </div>
+  <main>
+    <section class="side">
+      <div>
+        <h2>Draw the plot</h2>
+        <p>Bend a side, slide it, or drag its setback.</p>
+      </div>
+      <figure><video data-clip src="plotting.mp4" poster="plotting-poster.jpg" width="640" height="600" muted loop playsinline preload="none" aria-label="Drawing a plot on the map, bending one side into a curve and dragging a setback"></video></figure>
+    </section>
 
-  <section class="wrap">
-    <h2>Plotting</h2>
-    <div class="shot narrow">
-      <video src="plotting.mp4" poster="plotting-poster.jpg" autoplay muted loop playsinline aria-label="Drawing a plot, bending an edge into a curve, sliding an edge, dragging a setback and opening the edge popup"></video>
-    </div>
-  </section>
+    <section>
+      <h2>Get buildings that fit the law</h2>
+      <p>Shaped by the plot, down to the rooms on each floor.</p>
+      <figure class="crop"><img src="rooms.webp" width="2000" height="1125" loading="lazy" alt="A stepped 24-floor condominium on a plot in Sukhumvit, its homes, shops and parking in different colours" /></figure>
+    </section>
 
-  <section class="wrap">
-    <h2>The real site</h2>
-    <div class="shot"><img src="conflicts.jpg" alt="Top view of the plot with a road tag for Asok Montri Road and the plot boundary rule flagged" /></div>
-  </section>
+    <section>
+      <h2>Or make your own in the Studio</h2>
+      <p>Draw a shape, pull its walls, stack another on top.</p>
+      <figure class="crop"><video data-clip src="studio.mp4" poster="studio.webp" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Drawing a block in the Studio, pulling two of its walls out and raising a round tower on its roof"></video></figure>
+    </section>
 
-  <section class="wrap">
-    <h2>Rules, from the Royal Gazette</h2>
-    <div class="shot"><img src="rules.jpg" alt="The rule details panel beside the tower, with the road-height rule's cut drawn in orange" /></div>
-  </section>
+    <section>
+      <h2>Or just ask for it</h2>
+      <p>The assistant builds with the same tools you have, one floor at a time.</p>
+      <figure class="crop" style="--see: 0%"><video data-clip src="assistant.mp4" poster="assistant.webp" width="1600" height="1000" muted loop playsinline preload="none" aria-label="Asking for a 30-floor twisted tower and watching it go up floor by floor. The clip is sped up."></video></figure>
+    </section>
 
-  <section class="wrap">
-    <h2>Designs</h2>
-    <div class="shot"><img src="sat.jpg" alt="Satellite view of the tower with its floor-by-floor schedule" /></div>
-  </section>
+    <section>
+      <h2>Then stand it in Bangkok</h2>
+      <p>It’s checked against the rules, each with its clause from the Royal Gazette.</p>
+      <figure class="crop" style="--see: 34%"><img src="rules.webp" width="2000" height="1125" loading="lazy" alt="The twisted tower on the same plot. The rule details show it is too tall near the road and short of parking" /></figure>
+    </section>
+  </main>
 
-  <footer class="wrap">
-    <div class="row">
-      <span>Built by <a href="https://srijansarthak.com">Srijan</a></span>
-      <span><a href="https://buildable.srijansarthak.com">Live</a> · <a href="https://github.com/peekuh/buildable">GitHub</a></span>
-    </div>
+  <footer>
+    <span>Built by <a href="https://srijansarthak.com">Srijan</a></span>
+    <span><a href="/">Map</a><a href="/studio/">Studio</a><a href="https://github.com/peekuh/buildable">GitHub</a></span>
   </footer>
+
+  <script>
+    // Clips run only while they are on screen, and not at all for people who ask for less motion.
+    const clips = document.querySelectorAll('[data-clip]');
+    const button = document.querySelector('.still');
+    const seen = new Set();
+    let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const update = () => {
+      document.body.classList.toggle('paused', paused);
+      button.setAttribute('aria-label', paused ? 'Play the clips' : 'Pause the clips');
+      for (const c of clips) seen.has(c) && !paused ? c.play().catch(() => {}) : c.pause();
+    };
+    const watch = new IntersectionObserver((all) => {
+      for (const e of all) e.isIntersecting ? seen.add(e.target) : seen.delete(e.target);
+      update();
+    }, { threshold: 0.25 });
+    for (const c of clips) watch.observe(c);
+    button.addEventListener('click', () => { paused = !paused; update(); });
+    update();
+  </script>
 </body>
 </html>
