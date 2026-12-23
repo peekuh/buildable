@@ -26,6 +26,25 @@ const PIVOT_REACH = 6; // empty ground further off than this many view distances
 const PLOT_LINE = '#2f6fdb';
 const PLOT_ROAD = '#dc6b1f';
 
+/** A line that thins and fades with its own distance from the camera, to these shares of itself. */
+function farThin(material: LineMaterial, width: number, opacity: number): LineMaterial {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('uniform float linewidth;', 'uniform float linewidth;\nvarying float vFine;')
+      .replace(
+        'offset *= linewidth;',
+        `float metresPerPixel = 2.0 * ( ( position.y < 0.5 ) ? clipStart : clipEnd ).w / ( projectionMatrix[ 1 ][ 1 ] * resolution.y );
+				vFine = min( 1.0, ${FINE_LINES_M} / max( metresPerPixel, 1e-6 ) );
+				offset *= linewidth * max( ${width.toFixed(2)}, vFine );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('uniform float linewidth;', 'uniform float linewidth;\nvarying float vFine;')
+      .replace('float alpha = opacity;', `float alpha = opacity * max( ${opacity.toFixed(2)}, vFine );`);
+  };
+  material.customProgramCacheKey = () => `far-thin ${width} ${opacity}`;
+  return material;
+}
+
 export interface Hit {
   id: number;
   side: number;
@@ -93,9 +112,9 @@ export class StudioView {
   private readonly materials = {
     body: new THREE.MeshLambertMaterial({ color: BODY, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     picked: new THREE.MeshLambertMaterial({ color: PICKED, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
-    edge: new LineMaterial({ color: EDGE, linewidth: EDGE_PX, transparent: true }),
+    edge: farThin(new LineMaterial({ color: EDGE, linewidth: EDGE_PX, transparent: true }), 0.5, 0.65),
     edgePicked: new LineMaterial({ color: EDGE_PICKED, linewidth: 2.2 }),
-    floor: new LineMaterial({ color: FLOOR, linewidth: 1, transparent: true, opacity: FLOOR_OPACITY }),
+    floor: farThin(new LineMaterial({ color: FLOOR, linewidth: 1, transparent: true, opacity: FLOOR_OPACITY }), 1, 0.3),
     plot: new LineMaterial({ color: PLOT_LINE, linewidth: 2.4 }),
     road: new LineMaterial({ color: PLOT_ROAD, linewidth: 5 }),
     lit: new THREE.MeshBasicMaterial({ color: LIT, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
@@ -116,7 +135,10 @@ export class StudioView {
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd6df, 1.9));
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    // Only drawn again when something changes, so it can afford to be sharp.
+    this.renderer.shadowMap.autoUpdate = false;
+    const sharp = Math.min(4096, this.renderer.capabilities.maxTextureSize);
+    this.sun.shadow.mapSize.set(sharp, sharp);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.25;
     this.scene.add(this.sun, this.sun.target);
@@ -379,7 +401,7 @@ export class StudioView {
   /** Keeps the shadow map tight around what is there. */
   private aimSun(solids: Solid[]) {
     const { min, max } = solids.length ? boxAround(solids) : { min: [0, 0, 0], max: [1, 1, 1] };
-    const reach = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.75 + 20;
+    const reach = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 + 5;
     const c = new THREE.Vector3((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
     this.sun.target.position.copy(c);
     this.sun.position.copy(c).add(new THREE.Vector3(-0.55, -0.7, 1.15).normalize().multiplyScalar(reach * 2));
@@ -387,6 +409,7 @@ export class StudioView {
     Object.assign(cam, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: reach * 5 });
     cam.updateProjectionMatrix();
     this.sun.target.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private look(dir: Point3, at: Point3, size: number, animate: boolean) {
@@ -422,11 +445,6 @@ export class StudioView {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      const { edge, floor } = this.materials;
-      const near = Math.min(1, FINE_LINES_M / this.metresPerPixel(this.controls.target.toArray() as Point3));
-      edge.linewidth = EDGE_PX * Math.max(0.5, near);
-      edge.opacity = Math.max(0.65, near);
-      floor.opacity = FLOOR_OPACITY * Math.max(0.3, near);
       this.renderer.render(this.scene, this.camera);
       const at = this.orbit && this.project(this.orbit.pivot.toArray() as Point3);
       if (at) this.mark.style.transform = `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`;

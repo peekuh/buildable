@@ -619,6 +619,17 @@ export function Studio() {
     const g = on ? nextGroup(all) : undefined;
     change(all.map((s) => (now.has(s.id) ? { ...s, group: g } : s)), now);
   }, [change]);
+  // Parts that touch but have no group: a click picks only one of them, so offer to join them up.
+  const loose = useMemo(() => {
+    if (held || !chosen.length || chosen.some((s) => s.group !== undefined)) return [];
+    const building = buildingFor(solids, picked, null) ?? [];
+    return building.length > chosen.length ? building.map((s) => s.id) : [];
+  }, [held, chosen, solids, picked]);
+  const groupAll = () => {
+    const ids = new Set(loose);
+    const g = nextGroup(solids);
+    change(solids.map((s) => (ids.has(s.id) ? { ...s, group: g } : s)), ids);
+  };
   const remove = useCallback(() => change(live.current.solids.filter((s) => !live.current.picked.has(s.id)), []), [change]);
   const dropDown = useCallback(() => {
     const { solids, picked } = live.current;
@@ -834,7 +845,7 @@ export function Studio() {
       <TopBar canUndo={history.past.length > 0} canRedo={history.future.length > 0} onUndo={() => travel(true)} onRedo={() => travel(false)} onClear={solids.length ? () => change([], []) : null} onSend={canSend && !draft ? send : null} hasPlot={!!plot} onMap={() => location.assign('/')} empty={!solids.length} />
       {chosen.length > 0 && !draft && !busy && (
         <div className="absolute top-4 right-4 z-10">
-          <Inspector picked={chosen} onChange={onInspect} onRepeat={isNewest ? goOn : null} onGroup={group} onCopy={copyBeside} onStack={copyOnTop} onDrop={dropDown} onDelete={remove} />
+          <Inspector picked={chosen} onChange={onInspect} onRepeat={isNewest ? goOn : null} onGroup={group} looseIn={loose.length} onGroupAll={groupAll} onCopy={copyBeside} onStack={copyOnTop} onDrop={dropDown} onDelete={remove} />
         </div>
       )}
       <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft && !busy} hint={busy ? <>The assistant is building · <Kbd>Esc</Kbd> to stop</> : hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
