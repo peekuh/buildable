@@ -12,6 +12,10 @@ const PORT = Number(process.env.AGENT_PORT ?? 5210);
 const SETTINGS = join(homedir(), '.config/buildable/agent.env');
 const MOST_BYTES = 400_000;
 const TIMEOUT_MS = 120_000;
+const HOUR_MS = 3_600_000;
+// One request takes a few turns. Only visitors who come through the public site are counted.
+const VISITOR_HOURLY = 150;
+const EVERYONE_DAILY = 800;
 const ROLES = new Set(['user', 'assistant', 'tool']);
 
 /** Read for every request, so a new key or model works without a restart. */
@@ -30,6 +34,23 @@ class Problem extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
+}
+
+/** Turns taken since a visitor's hour, or everyone's day, began. */
+const taken = new Map<string, { since: number; turns: number }>();
+function spend(who: string, most: number, spanMs: number): boolean {
+  const now = Date.now();
+  let t = taken.get(who);
+  if (!t || now - t.since > spanMs) taken.set(who, (t = { since: now, turns: 0 }));
+  return ++t.turns <= most;
+}
+function allow(req: IncomingMessage) {
+  // The web server sets this to the real address, whatever the visitor sent.
+  const visitor = String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim();
+  if (!visitor) return;
+  if (taken.size > 5000) for (const [who, t] of taken) if (who !== 'everyone' && Date.now() - t.since > HOUR_MS) taken.delete(who);
+  if (!spend(visitor, VISITOR_HOURLY, HOUR_MS)) throw new Problem(429, 'You have used the assistant a lot. Try again in an hour.');
+  if (!spend('everyone', EVERYONE_DAILY, 24 * HOUR_MS)) throw new Problem(429, 'The assistant is at its limit for today. Try again tomorrow.');
 }
 
 async function body(req: IncomingMessage): Promise<{ messages: { role: string }[]; session: string }> {
@@ -93,6 +114,7 @@ createServer(async (req: IncomingMessage, res: ServerResponse) => {
   const gone = new AbortController();
   res.on('close', () => gone.abort());
   try {
+    allow(req);
     send(200, await turn(req, gone.signal));
   } catch (e) {
     if (e instanceof Problem) return send(e.status, { error: e.message });
