@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight, Minus, PencilRuler, Plus, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -24,6 +24,8 @@ interface Props {
   onChange: (next: Partial<RuleChoices>) => void;
   /** Take the building away and go back to just the plot. */
   onRemove: () => void;
+  /** Open the picked design in the Studio. */
+  onStudio: () => void;
   error: string | null;
   /** A closed plot and a building type: the rules are being worked out. */
   hasPlot: boolean;
@@ -37,7 +39,7 @@ const CARD = 'bg-card shadow-lg shadow-black/30 ring-foreground/15';
  * The two designs side by side as small switches (pick one), and below them one card for the
  * picked design: its form, look and height, with the figures and floor schedule folded away.
  */
-export function ResultsPanel({ evaluation, choices, onChange, onRemove, error, hasPlot }: Props) {
+export function ResultsPanel({ evaluation, choices, onChange, onRemove, onStudio, error, hasPlot }: Props) {
   if (!evaluation) {
     return (
       <Card size="sm" className={cn('w-full p-2.5', CARD)}>
@@ -67,6 +69,7 @@ export function ResultsPanel({ evaluation, choices, onChange, onRemove, error, h
               choices={choices}
               onChange={onChange}
               onRemove={onRemove}
+              onStudio={onStudio}
             />
           </div>
         </Card>
@@ -93,6 +96,7 @@ function DesignTile({ design: d, selected, onSelect }: { design: Design; selecte
       className={cn(
         'flex min-w-0 flex-col gap-1.5 rounded-xl p-2 text-left ring-1 transition-[transform,background-color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]',
         CARD,
+        d.id === 'C' && 'col-span-2',
         selected ? 'bg-secondary/95 ring-foreground/40' : 'hover:bg-card',
       )}
     >
@@ -124,10 +128,11 @@ interface PickedDesignProps {
   choices: RuleChoices;
   onChange: (next: Partial<RuleChoices>) => void;
   onRemove: () => void;
+  onStudio: () => void;
 }
 
 /** The picked design's form, look and height, with its figures folded under one Details line. */
-function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange, onRemove }: PickedDesignProps) {
+function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onChange, onRemove, onStudio }: PickedDesignProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
   const stats = [
@@ -155,6 +160,13 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
           </TooltipContent>
         </Tooltip>
       </div>
+      {d.blocks.length > 0 && (
+        <Button variant="secondary" size="sm" className="w-full text-xs" onClick={onStudio}>
+          <PencilRuler />
+          Edit in Studio
+        </Button>
+      )}
+      {d.id === 'C' && choices.own && <ParkingFloors floors={choices.own.parking} most={Math.max(0, d.floorsAbove - 1)} onChange={(parking) => onChange({ own: { ...choices.own!, parking } })} />}
       <FormPicker design={d} onPick={(form) => {
         const { [d.id]: _, ...plans } = choices.plans;
         onChange({ forms: { ...choices.forms, [d.id]: form }, plans, maxFloors: withCap(choices.maxFloors, d.id, null) });
@@ -215,6 +227,24 @@ function PickedDesign({ design: d, unitWord, typeName, plotAreaM2, choices, onCh
   );
 }
 
+/** How many floors above the ground floor of the user's own building hold cars. */
+function ParkingFloors({ floors, most, onChange }: { floors: number; most: number; onChange: (n: number) => void }) {
+  return (
+    <div className="flex items-center justify-between text-[11px]">
+      <span className="text-muted-foreground">Parking floors</span>
+      <span className="flex items-center gap-1">
+        <Button variant="ghost" size="icon-xs" aria-label="One parking floor less" disabled={floors < 1} onClick={() => onChange(floors - 1)}>
+          <Minus />
+        </Button>
+        <span className="w-4 text-center tabular-nums">{floors}</span>
+        <Button variant="ghost" size="icon-xs" aria-label="One parking floor more" disabled={floors >= most} onClick={() => onChange(floors + 1)}>
+          <Plus />
+        </Button>
+      </span>
+    </div>
+  );
+}
+
 /** What the model's colours mean, with how many homes or rooms there are of each size. */
 function ColorKey({ design: d }: { design: Design }) {
   const counts = new Map<string, number>();
@@ -235,7 +265,7 @@ function ColorKey({ design: d }: { design: Design }) {
 /** Every floor with its area, summed: the totals in the card add up from here. */
 function FloorSchedule({ design: d, typeName, plotAreaM2 }: { design: Design; typeName: string; plotAreaM2: number }) {
   let floor = 1;
-  const rows = d.blocks.map((b, i) => {
+  const rows = d.blocks.filter((b) => b.floors > 0).map((b, i) => {
     const from = floor;
     floor += b.floors;
     const use = b.use === 'ground' ? 'Ground floor' : b.use === 'parking' ? 'Parking' : typeName;

@@ -29,6 +29,8 @@ import { Separator } from '@/components/ui/separator';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import type { Solid } from '../studio/model';
+import { OwnMenu } from './OwnMenu';
 import { SearchBox } from './SearchBox';
 
 interface DockProps {
@@ -42,6 +44,8 @@ interface DockProps {
   onStation(s: RuleChoices['station']): void;
   stationFound: Station | null;
   nearStation: boolean;
+  onOwn(solids: Solid[]): void;
+  onStudio(): void;
 }
 
 const TOOLS: { id: DrawTool; label: string; key: string; icon: LucideIcon }[] = [
@@ -64,6 +68,8 @@ export function Dock({
   onStation,
   stationFound,
   nearStation,
+  onOwn,
+  onStudio,
 }: DockProps) {
   const hasPlot = state.plot !== null && state.plot.vertices.length > 0;
 
@@ -75,6 +81,7 @@ export function Dock({
         <SearchBox onPick={onPlace} />
         <Separator orientation="vertical" />
         <TypeMenu type={type} onType={onType} onRemove={onRemoveBuilding} />
+        <OwnMenu hasPlot={state.mode === 'editing'} onPick={onOwn} onStudio={onStudio} />
         <StationPopover station={station} onStation={onStation} found={stationFound} near={nearStation} />
         <EdgeLengthsPopover metrics={state.metrics} disabled={!hasPlot || !state.metrics} />
         <Separator orientation="vertical" />

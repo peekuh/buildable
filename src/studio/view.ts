@@ -3,9 +3,10 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import type { Vec } from '../editor/geometry';
 import type { Point3, Ray } from '../editor/ray';
 import { type SolidMesh, buildSolid, partOf } from './mesh';
-import { type Solid, boxAround, outlineOf, placed } from './model';
+import { type Solid, boxAround, bounds, outlineOf, placed } from './model';
 
 const SKY = '#eef1f5';
 const BODY = '#f8f7f4';
@@ -21,6 +22,9 @@ const FIT_ROOM = 1.2;
 const FINE_LINES_M = 0.16; // metres per pixel from where lines start to thin out, so far floors don't clog
 const EMPTY_VIEW_M = 60;
 const MOVE_MS = 420;
+const PIVOT_REACH = 6; // empty ground further off than this many view distances is no place to turn about
+const PLOT_LINE = '#2f6fdb';
+const PLOT_ROAD = '#dc6b1f';
 
 export interface Hit {
   id: number;
@@ -81,12 +85,19 @@ export class StudioView {
   private lit: THREE.Mesh | null = null;
   private frame = 0;
   private flight = 0;
+  /** The turn of the camera under way, and what it turns about. */
+  private orbit: { pointer: number; pivot: THREE.Vector3; x: number; y: number } | null = null;
+  private readonly fingers = new Set<number>();
+  private readonly mark = document.createElement('div');
+  private plot: THREE.Group | null = null;
   private readonly materials = {
     body: new THREE.MeshLambertMaterial({ color: BODY, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     picked: new THREE.MeshLambertMaterial({ color: PICKED, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
     edge: new LineMaterial({ color: EDGE, linewidth: EDGE_PX, transparent: true }),
     edgePicked: new LineMaterial({ color: EDGE_PICKED, linewidth: 2.2 }),
     floor: new LineMaterial({ color: FLOOR, linewidth: 1, transparent: true, opacity: FLOOR_OPACITY }),
+    plot: new LineMaterial({ color: PLOT_LINE, linewidth: 2.4 }),
+    road: new LineMaterial({ color: PLOT_ROAD, linewidth: 5 }),
     lit: new THREE.MeshBasicMaterial({ color: LIT, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   };
 
@@ -98,7 +109,8 @@ export class StudioView {
     this.canvas = this.renderer.domElement;
     this.canvas.style.display = 'block';
     this.canvas.style.touchAction = 'none';
-    host.append(this.canvas);
+    this.mark.className = 'pointer-events-none absolute top-0 left-0 size-2.5 rounded-full border-2 border-white bg-slate-900 opacity-0 shadow transition-opacity duration-150';
+    host.append(this.canvas, this.mark);
     this.scene.background = new THREE.Color(SKY);
     this.camera.up.set(0, 0, 1);
 
@@ -114,7 +126,10 @@ export class StudioView {
     this.scene.add(ground, makeGrid());
 
     this.controls = new OrbitControls(this.camera, this.canvas);
-    // Both buttons turn; the middle one, or Shift with either, slides.
+    // Both buttons turn, which is done here and not by the controls: they only turn about the middle
+    // of the view. The middle button, or Shift with either, slides.
+    this.controls.enableRotate = false;
+    this.canvas.addEventListener('pointerdown', this.startOrbit);
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
     this.controls.maxPolarAngle = Math.PI * 0.497;
     this.controls.minDistance = 8;
@@ -132,6 +147,72 @@ export class StudioView {
   /** Off while the pointer is doing something to a solid, so the camera stays put. */
   set steerable(on: boolean) {
     this.controls.enabled = on;
+  }
+
+  /** Turns the camera about the spot under the pointer, so what is pointed at stays put. */
+  private readonly startOrbit = (e: PointerEvent) => {
+    this.fingers.add(e.pointerId);
+    const lift = (u: PointerEvent) => {
+      if (u.pointerId !== e.pointerId) return;
+      this.fingers.delete(e.pointerId);
+      window.removeEventListener('pointerup', lift);
+      window.removeEventListener('pointercancel', lift);
+      window.removeEventListener('pointermove', this.turnOrbit);
+      this.orbit = null;
+      this.mark.style.opacity = '0';
+    };
+    window.addEventListener('pointerup', lift);
+    window.addEventListener('pointercancel', lift);
+    // A second finger zooms and slides instead.
+    if (this.fingers.size > 1) return void (this.orbit = null);
+    if (!this.controls.enabled || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    cancelAnimationFrame(this.flight);
+    const box = this.canvas.getBoundingClientRect();
+    this.orbit = { pointer: e.pointerId, pivot: this.pivotAt(e.clientX - box.left, e.clientY - box.top), x: e.clientX, y: e.clientY };
+    window.addEventListener('pointermove', this.turnOrbit);
+  };
+
+  private readonly turnOrbit = (e: PointerEvent) => {
+    const o = this.orbit;
+    if (!o || e.pointerId !== o.pointer) return;
+    const perPx = (2 * Math.PI) / Math.max(1, this.host.clientHeight);
+    const [dx, dy] = [e.clientX - o.x, e.clientY - o.y];
+    if (!dx && !dy) return;
+    [o.x, o.y] = [e.clientX, e.clientY];
+    const { position } = this.camera;
+    const { target } = this.controls;
+    const back = position.clone().sub(target).normalize();
+    const down = Math.acos(Math.max(-1, Math.min(1, back.z)));
+    const tilt = Math.max(0.001, Math.min(this.controls.maxPolarAngle, down - dy * perPx)) - down;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const turn = new THREE.Quaternion().setFromAxisAngle(this.camera.up, -dx * perPx).multiply(new THREE.Quaternion().setFromAxisAngle(right, tilt));
+    for (const p of [position, target]) p.sub(o.pivot).applyQuaternion(turn).add(o.pivot);
+    this.controls.update();
+    this.camera.updateMatrixWorld();
+    this.mark.style.opacity = '1';
+    this.draw();
+  };
+
+  /** What is under the pointer, or the ground there; the middle of the view when both are far away. */
+  private pivotAt(x: number, y: number): THREE.Vector3 {
+    const hit = this.pick(x, y);
+    if (hit) return new THREE.Vector3(...hit.at);
+    const { origin, direction } = this.caster.ray;
+    const { target } = this.controls;
+    const k = direction.z < 0 ? -origin.z / direction.z : Infinity;
+    return k < PIVOT_REACH * origin.distanceTo(target) ? origin.clone().addScaledVector(direction, k) : target.clone();
+  }
+
+  /** Draws the plot's outline on the ground, its road sides thicker. */
+  showPlot(outline: Vec[], roads: Vec[][]) {
+    this.plot?.removeFromParent();
+    this.plot = new THREE.Group();
+    const line = (pts: Vec[], z: number, material: LineMaterial) =>
+      new LineSegments2(new LineSegmentsGeometry().setPositions(pts.slice(1).flatMap((p, i) => [...pts[i], z, ...p, z])), material);
+    this.plot.add(line([...outline, outline[0]], 0.04, this.materials.plot));
+    for (const r of roads) this.plot.add(line(r, 0.06, this.materials.road));
+    this.scene.add(this.plot);
+    this.draw();
   }
 
   /** Calls back after every picture drawn; returns how to stop. */
@@ -237,10 +318,20 @@ export class StudioView {
     this.look(dir, middle, Math.max(24, distance * 2 * tall * Math.min(1, this.camera.aspect)), animate);
   }
 
+  /** Frames an outline on the ground, with room above it for a building. */
+  fitOutline(outline: Vec[]) {
+    const { w, d, cx, cy } = bounds(outline);
+    this.look(HOME, [cx, cy, 0], Math.max(EMPTY_VIEW_M, Math.hypot(w, d)), true);
+  }
+
   dispose() {
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.flight);
     this.resize.disconnect();
+    this.canvas.removeEventListener('pointerdown', this.startOrbit);
+    window.removeEventListener('pointermove', this.turnOrbit);
+    this.plot?.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    this.mark.remove();
     this.controls.dispose();
     for (const [id, e] of this.entries) this.remove(id, e);
     for (const m of Object.values(this.materials)) m.dispose();
@@ -313,7 +404,7 @@ export class StudioView {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    for (const m of [this.materials.edge, this.materials.edgePicked, this.materials.floor]) m.resolution.set(w, h);
+    for (const m of [this.materials.edge, this.materials.edgePicked, this.materials.floor, this.materials.plot, this.materials.road]) m.resolution.set(w, h);
     this.draw();
   }
 
@@ -327,6 +418,8 @@ export class StudioView {
       edge.opacity = Math.max(0.65, near);
       floor.opacity = FLOOR_OPACITY * Math.max(0.3, near);
       this.renderer.render(this.scene, this.camera);
+      const at = this.orbit && this.project(this.orbit.pivot.toArray() as Point3);
+      if (at) this.mark.style.transform = `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`;
       for (const f of this.watchers) f();
     });
   }

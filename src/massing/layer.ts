@@ -13,6 +13,9 @@ import type { Point3, Ray } from '../editor/ray';
 import { flat, paint, prism } from './geometry';
 import { CELL_COLORS } from './palette';
 import { SUN, groundShadow, roofShadows } from './shadow';
+import { buildSolid } from '../studio/mesh';
+import { FLOOR_M, type Solid } from '../studio/model';
+import type { Pose } from '../studio/own';
 
 const LAYER_ID = 'massing-3d';
 const MIN_ZOOM = 13; // below this the massing is a speck, and globe view needs another projection
@@ -28,6 +31,8 @@ export interface MassingScene {
   /** As plain volumes, or as its rooms coloured by use. */
   look: Look;
   blocks: Block[];
+  /** Set for a building from the Studio: it is drawn from its own parts, where it stands now. */
+  own: (Pose & { key: string; solids: Solid[] }) | null;
   envelope: Block[];
   /** One rule shown: its line on the ground and what it trims off the design, as a wireframe. */
   cut: Cut | null;
@@ -47,6 +52,8 @@ export interface MassingLayer {
   ray(x: number, y: number): Ray | null;
   /** Where a local point shows on the map's canvas; null when it is behind the camera. */
   project(p: Point3): { x: number; y: number } | null;
+  /** The spot on the building under a point on the canvas, in local metres. */
+  hit(x: number, y: number): Point3 | null;
   destroy(): void;
 }
 
@@ -241,6 +248,35 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
     return out;
   };
 
+  /** A Studio building as it looks there, around its own anchor. */
+  const buildOwn = (solids: Solid[]): THREE.Group => {
+    const out = new THREE.Group();
+    const bodies: THREE.BufferGeometry[] = [];
+    const [edges, floors]: number[][] = [[], []];
+    const at = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    const add = (to: number[], from: number[]) => {
+      for (let i = 0; i < from.length; i += 3) {
+        p.set(from[i], from[i + 1], from[i + 2]).applyMatrix4(at);
+        to.push(p.x, p.y, p.z);
+      }
+    };
+    for (const s of solids) {
+      at.makeRotationZ((s.turn * Math.PI) / 180).setPosition(s.x, s.y, s.z);
+      const mesh = buildSolid(s);
+      bodies.push(paint(mesh.body.applyMatrix4(at), USE_COLORS.use));
+      // Edges of single floors are as fine as floor lines, or a tower of them turns black.
+      add(s.height < 2 * FLOOR_M ? floors : edges, mesh.edges);
+      add(floors, mesh.floors);
+    }
+    out.add(new THREE.Mesh(mergeGeometries(bodies), materials.solid));
+    for (const g of bodies) g.dispose();
+    for (const [positions, material] of [[floors, materials.floors], [edges, materials.edges]] as const) {
+      if (positions.length) out.add(new LineSegments2(new LineSegmentsGeometry().setPositions(positions), material));
+    }
+    return out;
+  };
+
   /** Plain volumes: what stays of a building while it leaves. */
   const silhouette = (blocks: Block[]): THREE.Group => {
     const volumes = blocks.map((b) => paint(prism(b.rings.map((r) => [r]), b.z0, b.z1), GHOST_COLOR));
@@ -282,18 +318,35 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
   };
 
   let lit: THREE.Mesh | null = null;
-  let shown: { blocks: Block[]; name: string; look: Look; heightM: number } | null = null;
+  let shown: { blocks: Block[]; name: string; look: Look; heightM: number; own: string | null } | null = null;
+  let shadowed: Block[] | null = null;
+  const caster = new THREE.Raycaster();
   /** Rebuilds the building only when the design itself changed, not for a hovered rule. */
   const setBuilding = (next: MassingScene | null) => {
+    // Its own building is drawn once and then only moved; its rooms come posed with the figures.
+    const own = next?.own && next.look === 'shape' && next.blocks.length ? next.own : null;
+    if ((next?.blocks ?? null) !== shadowed) {
+      shadowed = next?.blocks ?? null;
+      setShadow(next && next.blocks.length ? next.origin : null, shadowed ?? []);
+    }
+    if (own && shown?.own === own.key) {
+      building?.position.set(own.x, own.y, 0);
+      building?.rotation.set(0, 0, (own.turn * Math.PI) / 180);
+      shown.blocks = next!.blocks;
+      return;
+    }
     if (next?.blocks === shown?.blocks && next?.look === shown?.look) return;
     const before = shown;
     const heightM = next?.blocks.at(-1)?.z1 ?? 0;
-    shown = next && next.blocks.length ? { blocks: next.blocks, name: `${next.design} ${next.form} ${next.type}`, look: next.look, heightM } : null;
-    setShadow(shown && next ? next.origin : null, next?.blocks ?? []);
+    shown = next && next.blocks.length ? { blocks: next.blocks, name: `${next.design} ${next.form} ${next.type}`, look: next.look, heightM, own: own?.key ?? null } : null;
     const swap = !!shown && before?.name !== shown.name && !reducedMotion.matches;
     const old = building;
-    building = shown && next ? (next.look === 'rooms' && shown.blocks.every((b) => b.cells.length) ? buildRooms(shown.blocks) : buildShape(shown.blocks)) : null;
+    building = own ? buildOwn(own.solids) : shown && next ? (next.look === 'rooms' && shown.blocks.every((b) => !b.floors || b.cells.length) ? buildRooms(shown.blocks) : buildShape(shown.blocks)) : null;
     if (building) scene.add(building);
+    if (own) {
+      building?.position.set(own.x, own.y, 0);
+      building?.rotation.set(0, 0, (own.turn * Math.PI) / 180);
+    }
     // An edit during a swap lets the swap finish with the new shape.
     if (!swap) {
       drop(old);
@@ -378,6 +431,15 @@ export function createMassingLayer(map: MapLibreMap): MassingLayer {
       const back = toScreen.clone().invert();
       const at = (z: number) => new THREE.Vector3((2 * x) / w - 1, 1 - (2 * y) / h, z).applyMatrix4(back).toArray() as Point3;
       return { from: at(-1), to: at(1) };
+    },
+    hit(x, y) {
+      const ray = building && this.ray(x, y);
+      if (!ray) return null;
+      const from = new THREE.Vector3(...ray.from);
+      caster.set(from, new THREE.Vector3(...ray.to).sub(from).normalize());
+      building!.updateMatrixWorld();
+      const meshes = building!.children.filter((c) => c instanceof THREE.Mesh && !(c instanceof LineSegments2));
+      return (caster.intersectObjects(meshes, false)[0]?.point.toArray() as Point3 | undefined) ?? null;
     },
     project(p) {
       if (!toScreen) return null;

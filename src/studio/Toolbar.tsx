@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowDownFromLine, Building2, Circle, CircleHelp, FilePlus2, Hexagon, Maximize, MousePointer2, PenTool, Redo2, Square, Triangle, Undo2 } from 'lucide-react';
+import { ArrowDownFromLine, Building2, Map as MapIcon, MapPin, Circle, CircleHelp, FilePlus2, Hexagon, Maximize, MousePointer2, PenTool, Redo2, Square, Triangle, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
@@ -44,9 +44,26 @@ function Pick({ label, keys, on, onClick, children }: { label: string; keys?: st
   );
 }
 
-export function TopBar({ canUndo, canRedo, onUndo, onRedo, onClear }: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void; onClear: (() => void) | null }) {
+interface TopBarProps {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo(): void;
+  onRedo(): void;
+  onClear: (() => void) | null;
+  onMap(): void;
+  /** Sends the picked building to the map; null when it isn't clear which one that is. */
+  onSend: (() => void) | null;
+  hasPlot: boolean;
+  empty: boolean;
+}
+
+export function TopBar({ canUndo, canRedo, onUndo, onRedo, onClear, onMap, onSend, hasPlot, empty }: TopBarProps) {
   return (
     <div className={cn(BAR, 'absolute top-4 left-4 z-10 flex items-center gap-0.5 p-1')}>
+      <Button variant="ghost" size="icon" aria-label="Back to the map" title="Back to the map" onClick={onMap}>
+        <MapIcon />
+      </Button>
+      <Rule />
       <Button variant="ghost" size="icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={onUndo}>
         <Undo2 />
       </Button>
@@ -56,6 +73,18 @@ export function TopBar({ canUndo, canRedo, onUndo, onRedo, onClear }: { canUndo:
       <Button variant="ghost" size="icon" aria-label="Start over" title="Start over (you can undo it)" disabled={!onClear} onClick={() => onClear?.()}>
         <FilePlus2 />
       </Button>
+      {!empty && (
+        <Button
+          size="default"
+          className="ml-1 rounded-xl bg-emerald-700 text-xs text-white hover:bg-emerald-800"
+          disabled={!onSend}
+          title={!onSend ? 'Pick the building to put on the map first' : hasPlot ? 'Put this building on your plot' : 'Take this building to the map, then draw a plot for it'}
+          onClick={() => onSend?.()}
+        >
+          <MapPin />
+          Put on map
+        </Button>
+      )}
     </div>
   );
 }
@@ -141,17 +170,18 @@ export function Toolbar({ tool, onTool, onStarter, onFit, onAbove, empty, hint }
 const Rule = () => <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />;
 
 const CONTROLS: [string, ReactNode][] = [
-  ['Look around', 'Drag an empty spot, or right-drag'],
-  ['Slide the view', <><Kbd>Shift</Kbd> drag, or middle-drag</>],
+  ['Orbit', 'Drag an empty spot, or right-drag'],
+  ['Pan', <><Kbd>Shift</Kbd> drag, or middle-drag</>],
   ['Zoom', 'Scroll or pinch'],
-  ['Resize', 'Drag a side or the roof'],
+  ['Push/Pull', 'Drag a side or the roof'],
   ['Set a size', <>Type it, then <Kbd>Enter</Kbd></>],
   ['Pick several', <><Kbd>Shift</Kbd> click, or <Kbd>Ctrl</Kbd> <Kbd>A</Kbd></>],
   ['Take a copy along', <><Kbd>Ctrl</Kbd> drag an arrow or ring</>],
   ['Repeat the last copy', <><Kbd>Ctrl</Kbd> <Kbd>D</Kbd></>],
   ['Nudge', <><Kbd>← ↑ ↓ →</Kbd> <Kbd>PgUp</Kbd> <Kbd>PgDn</Kbd></>],
   ['Group, ungroup', <><Kbd>Ctrl</Kbd> <Kbd>G</Kbd> <Kbd>Shift</Kbd></>],
-  ['Pick one part of a group', 'Double-click it'],
+  ['Pick one part of a group', 'Click it again'],
+  ['Next part up, down', <><Kbd>Tab</Kbd> <Kbd>Shift</Kbd> <Kbd>Tab</Kbd></>],
   ['Drop down', <Kbd>D</Kbd>],
   ['Finer steps', <>Hold <Kbd>Shift</Kbd></>],
   ['Undo, redo', <><Kbd>Ctrl</Kbd> <Kbd>Z</Kbd> <Kbd>Ctrl</Kbd> <Kbd>Y</Kbd></>],

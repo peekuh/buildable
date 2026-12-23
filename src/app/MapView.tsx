@@ -9,6 +9,7 @@ import {
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { clearestView } from '../site/analyze';
+import { loadMap } from './saved';
 import { createPlotEditor, type EditorState, type PlotEditor } from '../editor';
 
 // MapLibre 6 resolves its worker beside its own module, which breaks once Vite bundles or
@@ -115,6 +116,7 @@ export function MapView({ onMapReady, onEditorReady, onEditorState, onControls }
       zoom: 16,
       pitch: 0,
       bearing: 0,
+      ...loadMap().camera,
       maxPitch: 70,
       attributionControl: false,
       canvasContextAttributes: { antialias: true },

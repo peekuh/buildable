@@ -29,6 +29,8 @@ import {
 import { type Base, FORM_NAMES, type FormId, Fields, type Scheme, floorsOf, formsFor, outsideM2, ringToLine, union } from './forms';
 import { type Cell, coreFor, planFloor } from './layout';
 import { type Plan, type PlanBlock, planBlocks } from './plan';
+import type { Solid } from '../studio/model';
+import { type Pose, type Section, pose, sectionsOf } from '../studio/own';
 import { type Court, type Slice, Slicer, courtFor, ringsDifference } from './slice';
 
 export interface EdgeInput {
@@ -58,6 +60,14 @@ export interface RulesInput {
   forms: Partial<Record<DesignId, FormId>>;
   /** Buildings the user has reshaped by hand, in the same local metres; they replace the form. */
   plans: Partial<Record<DesignId, Plan>>;
+  /** A building made in the Studio, and where it stands: design C. */
+  own: OwnInput | null;
+}
+
+export interface OwnInput extends Pose {
+  key: string;
+  solids: Solid[];
+  parking: number;
 }
 
 export type BlockUse = 'ground' | 'parking' | 'use';
@@ -68,6 +78,7 @@ export interface Block {
   z1: number;
   rings: Vec[][];
   areaM2: number;
+  /** 0 for a piece of a Studio building too thin to hold a floor. */
   floors: number;
   use: BlockUse;
   /** Extra distance added to every edge's setback for these floors (open-ground trim, tower step-in). */
@@ -109,7 +120,8 @@ export interface Check {
   cut?: CutId;
 }
 
-export type DesignId = 'A' | 'B';
+/** A and B are worked out from the rules; C is the user's own, from the Studio. */
+export type DesignId = 'A' | 'B' | 'C';
 
 /** A form this design can take, and how its floor area compares with the form that holds the most. */
 export interface FormOption {
@@ -268,8 +280,10 @@ interface Stack {
   inset: number;
   /** The placed volumes it was built from; absent for the `max` form. */
   placed?: Placed;
-  /** Reshaped by the user: nothing about it is legal by construction. */
+  /** Reshaped by the user. */
   plan?: Plan;
+  /** The user's work, reshaped or their own: nothing about it is legal by construction. */
+  free?: boolean;
 }
 
 /** Volumes and the base they stand on, at one spot on the plot. */
@@ -549,9 +563,13 @@ class Designer {
 
   /** The figures of a building the user reshaped. */
   private measure(plan: Plan): Stack | null {
+    const blocks = planBlocks(plan, this.type);
+    return blocks.length ? { ...this.figures(blocks, blocks[0].areaM2), plan } : null;
+  }
+
+  /** What floors placed by the user add up to. */
+  private figures(blocks: Block[], footprintM2: number): Stack {
     const t = this.type;
-    const blocks = planBlocks(plan, t);
-    if (!blocks.length) return null;
     const sum = (f: (b: Block) => number) => blocks.reduce((s, b) => s + f(b) * b.floors, 0);
     const units = t.unitM2 ? sum((b) => (b.use === 'use' ? this.unitsPerFloor(b.areaM2) : 0)) : null;
     const usableM2 = sum((b) => (b.use === 'parking' ? 0 : b.areaM2));
@@ -565,19 +583,19 @@ class Designer {
       parkingFloors: blocks.reduce((n, b) => n + (b.use === 'parking' ? b.floors : 0), 0),
       totalM2,
       usableM2,
-      footprintM2: blocks[0].areaM2,
+      footprintM2,
       maxFloorM2,
       parkingProvided: sum((b) => (b.use === 'parking' ? Math.floor(b.areaM2 / PARKING_SPACE_M2) : 0)),
       parkingRequired: this.parkingRequired(usableM2, units, heightM, totalM2, maxFloorM2),
       units,
       inset: 0,
-      plan,
+      free: true,
     };
   }
 
   /** How far a reshaped building passes the setbacks and the height rule, as the worst floor's area outside them, m². */
   private strays(s: Stack, regime: Regime): { setbackM2: number; heightM2: number } {
-    if (!s.plan) return { setbackM2: 0, heightM2: 0 };
+    if (!s.free) return { setbackM2: 0, heightM2: 0 };
     const base = this.baseDistances(regime);
     const clear = this.slicer.slice(this.distances(base, 0, 0, false)).rings;
     const worst = (f: (b: Block) => number) => Math.max(0, ...s.blocks.map(f));
@@ -909,16 +927,42 @@ class Designer {
     return design;
   }
 
+  private cut: { key: string; sections: Section[]; coversM2: number; cells: Map<Section, Cell[]> } | null = null;
+
+  /** The user's own building, held to the rules its height puts it under. */
+  own(o: OwnInput): Design | null {
+    const key = `${o.key} ${o.parking}`;
+    // Cutting it into floors and rooms is the slow part, and moving it changes neither.
+    if (this.cut?.key !== key) this.cut = { key, ...sectionsOf(o.solids, o.parking), cells: new Map() };
+    const { sections, coversM2, cells } = this.cut;
+    if (!sections.length) return null;
+    const place = (rings: Vec[][]) => rings.map((r) => r.map((p) => pose(o, p)));
+    const blocks = sections.map((s): Block => ({ ...s, rings: place(s.rings), inset: 0, court: null, cells: [] }));
+    const stack = this.figures(blocks, coversM2);
+    const regime: Regime = stack.heightM >= HIGH_RISE_M || stack.totalM2 >= EXTRA_LARGE_M2 ? 'highRise' : stack.heightM > 9 ? 'midRise' : 'lowRise';
+    const design = this.describe('C', regime, stack, stack, null);
+    design.edited = true;
+    for (const c of design.checks) if (c.fix && 'maxFloors' in c.fix) c.fix = undefined;
+    const floors = sections.filter((s) => s.floors > 0);
+    const flat = floors.map((s): Block => ({ ...s, inset: 0, court: null, cells: cells.get(s) ?? [] }));
+    // The lobby faces the road, so the ground floor depends on where the building stands.
+    const missing = flat.filter((b) => !b.cells.length || b.use === 'ground');
+    this.plan(missing, flat.at(-1), o);
+    floors.forEach((s, i) => cells.set(s, flat[i].cells));
+    blocks.forEach((b, i) => (b.cells = (cells.get(sections[i]) ?? []).map((c) => ({ ...c, rings: place(c.rings) }))));
+    return design;
+  }
+
   /** Draws the floor plans: as many homes or rooms per floor as the design counts. */
-  private plan(blocks: Block[]) {
+  private plan(blocks: Block[], top = blocks.at(-1), at?: Pose) {
     const t = this.type;
-    const top = blocks[blocks.length - 1];
     if (!top) return;
     const share = (b: Block) => (b.use === 'use' && t.efficiency < 1 ? t.efficiency : OPEN_FLOOR_SHARE);
     const core = coreFor(top.rings, share(top));
     const { pts, controls } = this.input;
     const e = this.main?.edge ?? 0;
-    const door = edgePoint(pts[e], pts[(e + 1) % pts.length], controls[e] ?? null, 0.5);
+    const road = edgePoint(pts[e], pts[(e + 1) % pts.length], controls[e] ?? null, 0.5);
+    const door = at ? pose({ x: 0, y: 0, turn: -at.turn }, [road[0] - at.x, road[1] - at.y]) : road;
     for (const b of blocks) {
       const homes = b.use === 'use' && t.unitM2 != null;
       const kind = b.use === 'parking' ? 'parking' : b.use === 'use' && t.id === 'office' ? 'workspace' : 'shop';
@@ -1017,7 +1061,7 @@ class Designer {
   cuts(id: DesignId, regime: Regime, stack: Stack | null, envelope: Block[]): Partial<Record<CutId, Cut>> {
     const blocks = stack?.blocks ?? [];
     const placed = stack?.placed;
-    const free = !!stack && (!!placed || !!stack.plan);
+    const free = !!stack && (!!placed || !!stack.free);
     const legal = legalSetbacks(this.input.edges, this.roads, regime);
     const user = this.input.edges.map((e) => e.userSetbackM);
     const isRoad = (i: number) => this.roads.some((r) => r.edge === i);
@@ -1093,7 +1137,7 @@ class Designer {
   private describe(id: DesignId, regime: Regime, s: Stack | null, legal: Stack | null, floorCap: number | null): Design {
     const t = this.type;
     const plot = this.plotM2;
-    const highRise = id === 'A';
+    const highRise = regime === 'highRise';
     const checks: Check[] = [];
     const roadName = (r: Road) => r.name ?? `edge ${r.edge + 1}`;
     const openShare = t.residential ? 0.3 : 0.1;
@@ -1278,7 +1322,7 @@ class Designer {
         cite: [],
       });
     }
-    if (s && !s.placed && highRise && this.input.towerPlateM2 != null) {
+    if (s && id === 'A' && !s.placed && this.input.towerPlateM2 != null) {
       const typical = Number.isFinite(t.towerPlateM2) ? `${m2(t.towerPlateM2)} is typical for ${t.name.toLowerCase()}` : `${t.name} usually fills the podium`;
       checks.push({
         label: 'Tower floor size set by you',
@@ -1298,7 +1342,7 @@ class Designer {
       options: [],
       plan: { blocks: [], parking: 0 },
       edited: false,
-      name: highRise ? 'High-rise' : 'Mid-rise',
+      name: id === 'C' ? 'Yours' : highRise ? 'High-rise' : 'Mid-rise',
       summary,
       blocks: s?.blocks ?? [],
       envelope,
@@ -1436,20 +1480,23 @@ function conditionMet(c: UseCondition, roadM: number, nearStation: boolean): boo
  * The last plot worked on. Finding spots for forms is the slow part and depends only on the plot
  * and its rules, so picking a form or reshaping a block reuses them.
  */
-let last: { key: string; designer: Designer } | null = null;
+let last: { key: string; designer: Designer; made: { key: string; designs: Design[] } | null } | null = null;
 
 export function evaluate(input: RulesInput): Evaluation {
-  const { maxFloors, forms, plans, towerPlateM2, ...site } = input;
+  const { maxFloors, forms, plans, towerPlateM2, own, ...site } = input;
   const key = JSON.stringify(site);
-  if (last?.key !== key) last = { key, designer: new Designer(input) };
+  if (last?.key !== key) last = { key, designer: new Designer(input), made: null };
   last.designer.input = input;
   const d = last.designer;
+  const made = JSON.stringify([maxFloors, forms, plans, towerPlateM2]);
+  if (last.made?.key !== made) last.made = { key: made, designs: [d.design('A'), d.design('B')] };
+  const mine = own && d.own(own);
   return {
     zone: d.zone,
     type: d.type,
     plotAreaM2: d.plotM2,
     rules: d.rules(),
-    designs: [d.design('A'), d.design('B')],
+    designs: mine ? [...last.made.designs, mine] : last.made.designs,
     assumptions: d.assumptions(),
   };
 }

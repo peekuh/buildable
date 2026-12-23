@@ -7,6 +7,8 @@ import { Gizmo, type Grip } from './Gizmo';
 import { Inspector } from './Inspector';
 import { Toolbar, TopBar } from './Toolbar';
 import { FLOOR_M, ROOF, type ShapeId, type Solid, UNDERSIDE, acrossOf, boxAround, boxOf, canPull, drawable, drop, floorsOf, fromOutline, nextGroup, nextId, outOf, plain, renumber, repeat, setAcross, shapeBase, shift, sizeOf, stepBetween, tidyTurn, turnTogether } from './model';
+import { saveSolids } from '../app/saved';
+import { buildingFor, putOnMap, start } from './start';
 import { type StarterId, place } from './starters';
 import { type Hit, StudioView } from './view';
 
@@ -31,9 +33,7 @@ interface Draft {
   solid: Solid | null;
 }
 
-const SAVED = 'buildable-studio';
 const CLICK_PX = 4;
-const DOUBLE_MS = 400;
 const STEP_M = 1;
 const SIZE_STEP_M = 0.5;
 const FINE_M = 0.1;
@@ -44,14 +44,6 @@ const DRAFT_ID = 0;
 const NONE: ReadonlySet<number> = new Set();
 const DEG = 180 / Math.PI;
 
-const load = (): Solid[] => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SAVED) ?? '[]');
-    return Array.isArray(saved) ? saved : [];
-  } catch {
-    return [];
-  }
-};
 const to = (v: number, step: number) => Math.round(v / step) * step;
 const metres = (v: number) => String(Math.round(v * 10) / 10);
 const numbers = (text: string) => (text.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
@@ -59,8 +51,9 @@ const numbers = (text: string) => (text.match(/-?\d+(\.\d+)?/g) ?? []).map(Numbe
 export function Studio() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<StudioView | null>(null);
-  const [solids, setSolids] = useState<Solid[]>(load);
-  const [picked, setPicked] = useState<ReadonlySet<number>>(NONE);
+  const [solids, setSolids] = useState<Solid[]>(() => start().solids);
+  const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set(start().picked));
+  const { plot } = start();
   const [tool, setTool] = useState<Tool>('pick');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [hover, setHover] = useState<Hit | null>(null);
@@ -71,7 +64,6 @@ export function Studio() {
   const [guides, setGuides] = useState<[Point3, Point3][]>([]);
   const [history, setHistory] = useState<{ past: Solid[][]; future: Solid[][] }>({ past: [], future: [] });
   const cancelRef = useRef<(() => void) | null>(null);
-  const lastClick = useRef({ id: -1, at: 0 });
   /** The newest copies, what they were copied from, and the row they belong to: Repeat carries it on. */
   const [copied, setCopied] = useState<{ ids: number[]; from: Solid[]; row: number[] } | null>(null);
 
@@ -81,7 +73,9 @@ export function Studio() {
   useEffect(() => {
     const v = new StudioView(hostRef.current!);
     setView(v);
-    v.fit(live.current.solids, 'corner', false);
+    const { solids, picked, plot, opened } = start();
+    if (plot) v.showPlot(plot.outline, plot.roads);
+    v.fit(opened && picked.length ? solids.filter((s) => picked.includes(s.id)) : live.current.solids, 'corner', false);
     return () => v.dispose();
   }, []);
 
@@ -94,8 +88,13 @@ export function Studio() {
 
   // Saved a moment after the last change, not on every step of a drag.
   useEffect(() => {
-    const t = setTimeout(() => localStorage.setItem(SAVED, JSON.stringify(solids)), 400);
-    return () => clearTimeout(t);
+    const save = () => saveSolids(solids);
+    const t = setTimeout(save, 400);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('pagehide', save);
+    };
   }, [solids]);
 
   const commit = useCallback((next: Solid[], before: Solid[]) => {
@@ -211,12 +210,14 @@ export function Studio() {
       },
       (moved) => {
         if (moved && can) return commit(next, before);
-        // A click picks it with its group, a double click it alone; Shift adds or takes away.
+        // The first click picks the whole group, and from then on a click picks the part under it.
         const now = live.current.picked;
-        const twice = lastClick.current.id === s.id && performance.now() - lastClick.current.at < DOUBLE_MS;
-        lastClick.current = { id: s.id, at: performance.now() };
-        const whole = twice || s.group === undefined ? [s.id] : before.filter((o) => o.group === s.group).map((o) => o.id);
+        const members = before.filter((o) => s.group !== undefined && o.group === s.group).map((o) => o.id);
+        const inside = members.some((id) => now.has(id));
+        const whole = inside || !members.length ? [s.id] : members;
+        // Shift adds or takes away; on a group picked whole, that is all of it.
         if (!e.shiftKey) pick(whole);
+        else if (members.length && members.every((id) => now.has(id)) && now.size > members.length) pick([...now].filter((id) => !members.includes(id)));
         else pick(now.has(hit.id) ? [...now].filter((id) => !whole.includes(id)) : [...now, ...whole]);
       },
     );
@@ -614,6 +615,32 @@ export function Studio() {
     settle();
   }, [commit, settle]);
 
+  /** The next part of the building up or down from the one picked. */
+  const step = useCallback((by: 1 | -1) => {
+    const { solids: all, picked: now } = live.current;
+    const some = all.find((s) => now.has(s.id));
+    if (!some) return;
+    const family = all.filter((s) => (some.group === undefined ? s.group === undefined : s.group === some.group)).sort((a, b) => a.z - b.z || a.id - b.id);
+    const i = now.size > 1 ? (by > 0 ? -1 : family.length) : family.indexOf(some);
+    pick([family[(i + by + family.length) % family.length].id]);
+  }, [pick]);
+  /** Back out from one part to its group, then to nothing. */
+  const letGo = useCallback(() => {
+    const { solids: all, picked: now } = live.current;
+    const some = all.find((s) => now.has(s.id));
+    const members = some?.group === undefined ? [] : all.filter((s) => s.group === some.group).map((s) => s.id);
+    pick(members.length > now.size && [...now].every((id) => members.includes(id)) ? members : []);
+  }, [pick]);
+
+  // With nothing picked it has to be clear which building is meant.
+  const canSend = useMemo(() => !!held || picked.size > 0 || !!buildingFor(solids, picked, plot), [solids, picked, plot, held]);
+  const send = () => {
+    const building = buildingFor(solids, picked, plot);
+    if (!building) return;
+    saveSolids(solids);
+    putOnMap(building, plot);
+  };
+
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -625,7 +652,7 @@ export function Studio() {
         if (cancelRef.current) cancelRef.current();
         else if (d || tool !== 'pick') choose('pick');
         else if (chip) settle();
-        else pick([]);
+        else letGo();
         (document.activeElement as HTMLElement | null)?.blur();
         return;
       }
@@ -662,6 +689,7 @@ export function Studio() {
       if (e.key === 'Enter' && d) return act(() => (d.stage === 'height' && d.solid ? finish(d.solid) : tool === 'draw' ? closeOutline(d) : d.solid && toHeight(d, d.solid)));
       if ((e.key === 'Delete' || e.key === 'Backspace') && d && tool === 'draw' && d.stage === 'base') return act(() => (d.pts.length > 1 ? setDraft({ ...d, pts: d.pts.slice(0, -1) }) : choose('draw')));
       if ((e.key === 'Delete' || e.key === 'Backspace') && picked.size) return act(remove);
+      if (e.key === 'Tab' && picked.size && document.activeElement === document.body) return act(() => step(e.shiftKey ? -1 : 1));
       if (k === 'v') act(() => choose('pick'));
       else if (k === 's' || k === 'b') act(() => choose('square'));
       else if (k === 'c') act(() => choose('circle'));
@@ -672,7 +700,7 @@ export function Studio() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, choose, settle, pick, travel, copyBeside, commit, finish, closeOutline, toHeight, remove, dropDown, group]);
+  }, [view, choose, settle, pick, travel, copyBeside, commit, finish, closeOutline, toHeight, remove, dropDown, group, step, letGo]);
 
   // ----- What is drawn over the space -----
 
@@ -723,6 +751,13 @@ export function Studio() {
               onGrip={onGrip}
             />
           )}
+          {plot && !draft && (
+            <Pinned view={view} at={[...plotLabelAt(plot.outline), 0]}>
+              <button type="button" title="Go to your plot" onClick={() => view.fitOutline(plot.outline)} className="pointer-events-auto rounded-md bg-[#2f6fdb] px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-white outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Your plot
+              </button>
+            </Pinned>
+          )}
           {chip && (
             <Pinned view={view} at={chip.at}>
               <label className={cn('flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs whitespace-nowrap text-white shadow-lg shadow-slate-900/25', !draft && !held && 'pointer-events-auto')}>
@@ -744,16 +779,19 @@ export function Studio() {
         </>
       )}
 
-      <TopBar canUndo={history.past.length > 0} canRedo={history.future.length > 0} onUndo={() => travel(true)} onRedo={() => travel(false)} onClear={solids.length ? () => change([], []) : null} />
+      <TopBar canUndo={history.past.length > 0} canRedo={history.future.length > 0} onUndo={() => travel(true)} onRedo={() => travel(false)} onClear={solids.length ? () => change([], []) : null} onSend={canSend && !draft ? send : null} hasPlot={!!plot} onMap={() => location.assign('/')} empty={!solids.length} />
       {chosen.length > 0 && !draft && (
         <div className="absolute top-4 right-4 z-10">
           <Inspector picked={chosen} onChange={onInspect} onRepeat={isNewest ? goOn : null} onGroup={group} onCopy={copyBeside} onStack={copyOnTop} onDrop={dropDown} onDelete={remove} />
         </div>
       )}
-      <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft} hint={hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false)} />
+      <Toolbar tool={tool} onTool={choose} onStarter={open} onFit={() => view?.fit(solids)} onAbove={() => view?.fit(solids, 'above')} empty={!solids.length && !draft} hint={hintFor(tool, draft, held?.grip ?? null, hover, chosen.length, !!chip, hover ? hoverPulls(solids, hover) : false, chosen.some((s) => s.group !== undefined))} />
     </div>
   );
 }
+
+/** The corner of the plot nearest the usual view, where its label stays clear of the building. */
+const plotLabelAt = (outline: Vec[]): Vec => outline.reduce((a, b) => (b[1] - 0.6 * b[0] < a[1] - 0.6 * a[0] ? b : a));
 
 const hoverPulls = (solids: Solid[], hit: Hit) => {
   const s = solids.find((o) => o.id === hit.id);
@@ -843,7 +881,7 @@ function Lines({ view, guides, outline, aim }: { view: StudioView; guides: [Poin
   );
 }
 
-function hintFor(tool: Tool, draft: Draft | null, held: Grip | 'pull' | null, hover: Hit | null, picked: number, chip: boolean, pulls: boolean): ReactNode {
+function hintFor(tool: Tool, draft: Draft | null, held: Grip | 'pull' | null, hover: Hit | null, picked: number, chip: boolean, pulls: boolean, inGroup: boolean): ReactNode {
   if (draft?.stage === 'height') return <>Move up to give it height, click to finish · or type a height and press <Kbd>Enter</Kbd></>;
   if (draft && tool === 'draw') return draft.pts.length > 2 ? <>Click the first point or press <Kbd>Enter</Kbd> to close the outline</> : 'Click to add corners';
   if (draft) return <>Drag out the size · or type it, like 20 × 30, and press <Kbd>Enter</Kbd></>;
@@ -854,6 +892,7 @@ function hintFor(tool: Tool, draft: Draft | null, held: Grip | 'pull' | null, ho
   if (chip) return <>Type a number and press <Kbd>Enter</Kbd> to set it exactly</>;
   if (hover && pulls) return hover.side === ROOF ? 'Drag to change the height · Click to pick' : 'Drag to resize · Click to pick';
   if (hover) return 'Click to pick';
+  if (picked && inGroup) return <>Click a part to pick it alone · <Kbd>Tab</Kbd> for the next one up · <Kbd>Esc</Kbd> to go back</>;
   if (picked) return <>Drag a handle · hold <Kbd>Ctrl</Kbd> to take a copy along · <Kbd>Ctrl</Kbd><Kbd>D</Kbd> repeats the last copy</>;
   return null;
 }

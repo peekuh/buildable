@@ -56,6 +56,8 @@ export const HELP_GROUPS: HelpGroup[] = [
       { label: 'Exact size', hints: [{ keys: ['0–9', 'Enter'] }] },
       { label: 'Change one block only', hints: [{ mouse: 'left', text: 'Click it' }] },
       { label: 'Delete picked block', hints: [{ keys: ['Delete'] }] },
+      { label: 'Move a Studio building', hints: [{ mouse: 'left', text: 'Drag it' }] },
+      { label: 'Turn a Studio building', hints: [{ mouse: 'left', text: 'Drag its ring' }] },
     ],
   },
   {

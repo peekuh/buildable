@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { type EditorState, type LngLat, type PlotEditor, edgeSetback } from '../editor';
-import { edgeLength, localPlot, toLocal } from '../editor/geometry';
+import { edgeLength, frameAt, localPlot, toLocal } from '../editor/geometry';
+import type { Own } from '../studio/own';
 import { type Look, type MassingLayer, createMassingLayer } from '../massing/layer';
 import type { SiteAnalysis } from '../site/analyze';
 import { ASSUMED_ROAD_M, BUILDING_TYPES, type BuildingType, type BuildingTypeId, type ZoneId } from './data';
@@ -32,9 +33,11 @@ export interface RuleChoices {
   forms: Partial<Record<DesignId, FormId>>;
   /** Buildings reshaped by hand; `origin` is where their local metres start from. */
   plans: Partial<Record<DesignId, { plan: Plan; origin: LngLat }>>;
+  /** The building brought in from the Studio: design C. */
+  own: Own | null;
 }
 
-export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: false, look: 'shape', maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null, forms: {}, plans: {} };
+export const DEFAULT_CHOICES: RuleChoices = { type: null, zone: 'P5', station: 'auto', design: 'A', showEnvelope: false, look: 'shape', maxFloors: {}, cut: null, previewCut: null, towerPlateM2: null, forms: {}, plans: {}, own: null };
 
 export const TYPE_COLORS: Record<BuildingTypeId, string> = {
   condo: '#e8a66f',
@@ -154,10 +157,13 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
     });
     // The plot's first corner is the origin; a building stays where it is when that corner moves.
     const plans = Object.fromEntries(Object.entries(choices.plans).map(([id, p]) => [id, shiftPlan(p.plan, toLocal(frame, p.origin))]));
-    const job: Job = { plans: choices.plans, input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2, forms: choices.forms, plans }, origin: frame.origin };
+    const { own } = choices;
+    const [x, y] = own?.at ? toLocal(frame, own.at) : [0, 0];
+    const mine = own?.at ? { key: own.key, solids: own.solids, parking: own.parking, turn: own.turn, x, y } : null;
+    const job: Job = { plans: choices.plans, input: { pts, controls, edges, zone: choices.zone, type, nearStation, maxFloors: choices.maxFloors, towerPlateM2: choices.towerPlateM2, forms: choices.forms, plans, own: mine }, origin: frame.origin };
     if (flightRef.current) queuedRef.current = job;
     else send(job);
-  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2, choices.forms, choices.plans]);
+  }, [plot, site, choices.zone, choices.type, nearStation, choices.maxFloors, choices.towerPlateM2, choices.forms, choices.plans, choices.own]);
 
   // The massing layer goes on top of the editor's layers, so it must be added after them.
   const layerRef = useRef<MassingLayer | null>(null);
@@ -192,7 +198,7 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   }, []);
   const building = useMemo<Building | null>(
     () =>
-      layerReady && layerRef.current && result && picked && picked.blocks.length
+      layerReady && layerRef.current && result && picked && picked.id !== 'C' && picked.blocks.length
         ? { plan: draft?.plan ?? picked.plan, origin: result.origin, type: BUILDING_TYPES[result.evaluation.type.id], layer: layerRef.current, preview, keep }
         : null,
     [layerReady, result, picked, draft, preview, keep],
@@ -203,6 +209,9 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
   useEffect(() => {
     if (!layerReady) return;
     const design = result?.evaluation.designs.find((d) => d.id === choices.design) ?? null;
+    // Where the user's own building stands comes straight from the drag, ahead of its figures.
+    const { own } = choices;
+    const [x, y] = result && own?.at ? toLocal(frameAt(result.origin), own.at) : [0, 0];
     layerRef.current?.update(
       result && design
         ? {
@@ -212,13 +221,14 @@ export function useRules(map: MapLibreMap | null, editor: PlotEditor | null, sta
             type: result.evaluation.type.id,
             look: choices.look,
             blocks: draftBlocks ?? design.blocks,
+            own: design.id === 'C' && own ? { key: own.key, solids: own.solids, turn: own.turn, x, y } : null,
             envelope: choices.showEnvelope ? design.envelope : [],
             cut: shownCut ? (design.cuts[shownCut] ?? null) : null,
             cutId: shownCut,
           }
         : null,
     );
-  }, [layerReady, result, choices.design, choices.look, choices.showEnvelope, shownCut, draftBlocks]);
+  }, [layerReady, result, choices.design, choices.look, choices.showEnvelope, choices.own, shownCut, draftBlocks]);
 
-  return { building, evaluation: result?.evaluation ?? null, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
+  return { building, layer: layerReady ? layerRef.current : null, origin: result?.origin ?? null, evaluation: result?.evaluation ?? null, error, hasPlot: !!plot && !!choices.type, nearStation, stationFound };
 }

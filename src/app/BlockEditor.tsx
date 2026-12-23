@@ -35,6 +35,10 @@ const ARROW_PX = 58;
 const OPEN_MENU = '[data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]';
 const PLOT_HANDLES = ['plot-vertex', 'plot-move-handle', 'plot-setback-dot'];
 
+/** Whether one of the plot editor's own handles is under the pointer: those come first. */
+export const overPlotHandle = (map: MapLibreMap, x: number, y: number) =>
+  map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: PLOT_HANDLES.filter((id) => map.getLayer(id)) }).length > 0;
+
 const blockOf = (plan: Plan, id: number) => plan.blocks.find((b) => b.id === id) ?? null;
 
 function directionOf(plan: Plan, face: Face): Point3 {
@@ -144,8 +148,7 @@ export function BlockEditor({ map, building, subject, plot }: Props) {
       const ray = building.layer.ray(x, y);
       const found = ray && pickFace(plan, building.type, ray);
       if (!found) return null;
-      const handles = PLOT_HANDLES.filter((id) => map.getLayer(id));
-      if (map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: handles }).length) return null;
+      if (overPlotHandle(map, x, y)) return null;
       return { ...found, alone: picked === found.face.block };
     };
     const pullable = (g: Grip) => {
